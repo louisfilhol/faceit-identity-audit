@@ -91,7 +91,7 @@ class MessageTest(VoiceApiTestCase):
 
     def test_a_job_hides_and_logs_unexpected_errors(self):
         def broken(*args, **kwargs):
-            raise PermissionError("[Errno 13] /home/someone/secret.wav")
+            raise PermissionError("[Errno 13] /private/secret.wav")
 
         with (
             patch.object(pipeline.extractor, "extract", broken),
@@ -131,7 +131,7 @@ class MessageTest(VoiceApiTestCase):
 
     def test_a_crash_is_one_sentence_too(self):
         def broken():
-            raise OSError("disk I/O error at /home/someone")
+            raise OSError("disk I/O error at /private")
 
         with (
             patch.object(store, "all_demos", broken),
