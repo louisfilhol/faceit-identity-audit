@@ -129,7 +129,7 @@ python faceit_friends.py --reseed    # wipe all snapshots, re-seed (no alerts)
 sqlite3 faceit.db "SELECT ts, kind, nickname FROM event WHERE account_lbl='primary_account' ORDER BY ts DESC LIMIT 20"
 
 # Everyone currently friends with an account
-sqlite3 faceit.db "SELECT nickname FROM snapshot WHERE account_id='4fc8e5bb-968c-4264-b00b-c1476e36ae29' ORDER BY nickname"
+sqlite3 faceit.db "SELECT nickname FROM snapshot WHERE account_id='00000000-0000-4000-8000-000000000000' ORDER BY nickname"
 ```
 
 ## Troubleshooting
