@@ -202,7 +202,7 @@ export function OverviewPage() {
       ? "Loading your workspace…"
       : `${fmtNum(fs?.accounts ?? 0)} accounts watched · ${
           overlaps.length
-        } potential link${overlaps.length === 1 ? "" : "s"} · ${fmtNum(
+        } shared friend${overlaps.length === 1 ? "" : "s"} · ${fmtNum(
           fs?.event_count ?? 0,
         )} changes found`;
 
@@ -258,7 +258,7 @@ export function OverviewPage() {
 
       <div className="kpi-grid">
         <Kpi
-          label="Potential links"
+          label="Shared friends"
           value={
             snapshotsQuery.isLoading ? <KpiSkel /> : fmtNum(overlaps.length)
           }
@@ -268,7 +268,7 @@ export function OverviewPage() {
               : !snapshots.length
                 ? "no snapshots yet"
                 : overlaps.length
-                  ? "connections worth reviewing"
+                  ? "on more than one account"
                   : "nothing needs review"
           }
           tone={
@@ -368,7 +368,7 @@ export function OverviewPage() {
           <div className="card-head">
             <h3 className="card-title warn">
               <TriangleAlert size={16} strokeWidth={2.2} aria-hidden="true" />
-              Potential links
+              Shared friends
             </h3>
             <div className="table-tools">
               <span className="pill">{overlaps.length}</span>

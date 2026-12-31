@@ -106,14 +106,14 @@ export function MatchResults({
   if (!results.matches.length) {
     return <div className="empty">No matches found for this voiceprint.</div>;
   }
-  const maxScore = Math.max(...results.matches.map((m) => m.score), 0.0001);
   return (
     <div>
       {results.matches.map((m, i) => {
         const hot = m.verdict === "same";
         const uncertain = m.verdict === "inconclusive";
         const shownScore = m.median_score ?? m.score;
-        const pct = Math.max(4, Math.min(100, (m.score / maxScore) * 100));
+        // Absolute 0–1 scale: a full bar means a perfect score, not "best here".
+        const pct = Math.max(0, Math.min(1, shownScore)) * 100;
         const marker = hot ? "SAME" : uncertain ? "?" : "different";
         const color = hot
           ? "var(--red)"

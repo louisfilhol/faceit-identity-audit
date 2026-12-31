@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Outlet, useLocation } from "react-router";
 import { Sidebar } from "./Sidebar";
@@ -18,6 +18,7 @@ const PAGE_TITLES: Record<string, string> = {
 export function AppShell() {
   const health = useHealth();
   const [navOpen, setNavOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
   const toast = useToast();
   const queryClient = useQueryClient();
   const location = useLocation();
@@ -50,7 +51,15 @@ export function AppShell() {
 
   return (
     <div className="app">
-      <a className="skip-link" href="#main-content">
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(e) => {
+          // The hash belongs to the router, so move focus without changing it.
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
         Skip to content
       </a>
       <Sidebar
@@ -66,7 +75,7 @@ export function AppShell() {
           onToggleNav={() => setNavOpen((open) => !open)}
           onRefresh={() => void refreshAll()}
         />
-        <main className="content" id="main-content">
+        <main className="content" id="main-content" ref={mainRef} tabIndex={-1}>
           {isDemoMode() ? (
             <div className="banner warn" role="status">
               <strong>Demo with invented data</strong>

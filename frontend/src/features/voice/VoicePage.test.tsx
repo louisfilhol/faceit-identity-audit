@@ -64,6 +64,38 @@ describe("voice comparison forms", () => {
     expect(screen.queryByText("Evidence details")).toBeNull();
     expect(screen.queryByText(/Sample result/)).toBeNull();
   });
+
+  it("scales match bars to the score, not to the best result", async () => {
+    restore();
+    const match = {
+      steamid: "76561198000000002",
+      nickname: "PlayerTwo",
+      score: 0.62,
+      clip_count: 4,
+      audio_sec: 40,
+      verdict: "inconclusive",
+      median_score: 0.62,
+      agreement: 0.7,
+      same_pair_fraction: 0.7,
+      evidence_quality: "low",
+      reasons: ["only match"],
+    };
+    ({ restore } = installFetchRoutes({
+      ...fixtures.defaultRoutes(true),
+      "/api/voice/match": { body: { threshold: 0.5, matches: [match] } },
+    }));
+    window.location.hash = "#/voice";
+    renderApp();
+    await userEvent.type(
+      await screen.findByLabelText("Account Steam ID"),
+      "76561198000000001",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Find matches" }));
+    const bar = await screen.findByTitle("only match");
+    // The fill is decorative, so it has no role or text to query by.
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(bar.firstElementChild).toHaveStyle({ width: "62%" });
+  });
 });
 
 describe("voice page in demo mode", () => {
