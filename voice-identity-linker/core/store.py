@@ -27,7 +27,7 @@ import numpy as np
 
 from core import storage
 from core.embedder import EmbeddingOutput
-from core.models import Demo, Embedding, Player
+from core.models import Demo, Embedding, Player, Recording, Speaker
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS demos (
     source          TEXT NOT NULL,
     path            TEXT NOT NULL,
     fingerprint     TEXT,
+    name            TEXT,
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS players (
@@ -66,6 +67,17 @@ CREATE TABLE IF NOT EXISTS embeddings (
     FOREIGN KEY (demo_id) REFERENCES demos(id),
     FOREIGN KEY (steamid) REFERENCES players(steamid)
 );
+-- Everyone who talked in a demo, including those with too little speech for a
+-- voiceprint. The nickname is the one they had in that demo.
+CREATE TABLE IF NOT EXISTS demo_speakers (
+    demo_id    INTEGER NOT NULL,
+    steamid    TEXT NOT NULL,
+    nickname   TEXT,
+    speech_sec REAL NOT NULL,
+    PRIMARY KEY (demo_id, steamid),
+    FOREIGN KEY (demo_id) REFERENCES demos(id),
+    FOREIGN KEY (steamid) REFERENCES players(steamid)
+);
 CREATE TABLE IF NOT EXISTS opted_out (
     steamid    TEXT PRIMARY KEY,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -85,15 +97,24 @@ _EMBEDDING_MIGRATIONS = {
 
 
 def _migrate_schema(c: sqlite3.Connection) -> None:
-    """Add metadata columns to databases created by older releases."""
+    """Add what is missing from databases created by older releases."""
     demo_columns = {row[1] for row in c.execute("PRAGMA table_info(demos)").fetchall()}
     if "fingerprint" not in demo_columns:
         c.execute("ALTER TABLE demos ADD COLUMN fingerprint TEXT")
+    if "name" not in demo_columns:
+        c.execute("ALTER TABLE demos ADD COLUMN name TEXT")
     c.execute("CREATE INDEX IF NOT EXISTS idx_demo_fingerprint ON demos(fingerprint)")
     columns = {row[1] for row in c.execute("PRAGMA table_info(embeddings)").fetchall()}
     for name, declaration in _EMBEDDING_MIGRATIONS.items():
         if name not in columns:
             c.execute(f"ALTER TABLE embeddings ADD COLUMN {name} {declaration}")
+    # Demos ingested before demo_speakers existed: only voiceprints are known.
+    c.execute(
+        "INSERT OR IGNORE INTO demo_speakers (demo_id, steamid, nickname, speech_sec) "
+        "SELECT e.demo_id, e.steamid, p.nickname, SUM(e.audio_sec) "
+        "FROM embeddings e LEFT JOIN players p ON p.steamid = e.steamid "
+        "GROUP BY e.demo_id, e.steamid"
+    )
 
 
 def _open() -> sqlite3.Connection:
@@ -159,15 +180,41 @@ def _transaction() -> Iterator[sqlite3.Connection]:
 # --- Demos ------------------------------------------------------------------
 
 
-def add_demo(source: str, path: str, fingerprint: str | None = None) -> int:
-    """Return the id of this demo, registering it if it is new."""
+def add_demo(
+    source: str, path: str, fingerprint: str | None = None, name: str | None = None
+) -> int:
+    """Return the id of this demo, registering it if it is new.
+
+    `name` is the file name to show to the user.
+    """
     with _transaction() as c:
-        return _find_or_add_demo(c, source, path, fingerprint)
+        return _find_or_add_demo(c, source, path, fingerprint, name)
 
 
 def _find_or_add_demo(
-    c: sqlite3.Connection, source: str, path: str, fingerprint: str | None
+    c: sqlite3.Connection,
+    source: str,
+    path: str,
+    fingerprint: str | None,
+    name: str | None,
 ) -> int:
+    demo_id = _find_demo(c, source, path, fingerprint)
+    if demo_id is None:
+        cur = c.execute(
+            "INSERT INTO demos (source, path, fingerprint, name) VALUES (?, ?, ?, ?)",
+            (source, str(path), fingerprint, name),
+        )
+        return int(cur.lastrowid)
+    # Demos from older releases have no name until they are ingested again.
+    c.execute(
+        "UPDATE demos SET name = ? WHERE id = ? AND name IS NULL", (name, demo_id)
+    )
+    return demo_id
+
+
+def _find_demo(
+    c: sqlite3.Connection, source: str, path: str, fingerprint: str | None
+) -> int | None:
     if fingerprint:
         existing = c.execute(
             "SELECT id, path FROM demos WHERE fingerprint = ? ORDER BY id LIMIT 1",
@@ -194,24 +241,36 @@ def _find_or_add_demo(
                 (fingerprint, existing["id"]),
             )
         return int(existing["id"])
-    cur = c.execute(
-        "INSERT INTO demos (source, path, fingerprint) VALUES (?, ?, ?)",
-        (source, str(path), fingerprint),
-    )
-    return int(cur.lastrowid)
+    return None
 
 
 def get_demo(demo_id: int) -> Demo | None:
     with _connection() as c:
         row = c.execute("SELECT * FROM demos WHERE id = ?", (demo_id,)).fetchone()
-    if not row:
-        return None
+    return _row_to_demo(row) if row else None
+
+
+def all_demos() -> list[tuple[Demo, int]]:
+    """Return every demo with how many players talked in it, newest first."""
+    with _connection() as c:
+        rows = c.execute(
+            "SELECT demos.*, (SELECT COUNT(*) FROM demo_speakers "
+            "WHERE demo_id = demos.id) AS speaker_count FROM demos ORDER BY id DESC"
+        ).fetchall()
+    return [(_row_to_demo(row), row["speaker_count"]) for row in rows]
+
+
+def _row_to_demo(row: sqlite3.Row) -> Demo:
+    name = row["name"] or Path(row["path"]).name
+    if re.match(r"[0-9a-f]{64}\.", name):  # an old web upload, stored by its hash
+        name = f"Demo {row['id']}"
     return Demo(
         id=row["id"],
         source=row["source"],
         path=row["path"],
         created_at=datetime.fromisoformat(row["created_at"]),
         fingerprint=row["fingerprint"],
+        name=name,
     )
 
 
@@ -227,11 +286,13 @@ def demo_evidence_key(demo_id: int) -> str:
 
 
 def delete_empty_demos_for_path(path: str) -> int:
-    """Remove failed-ingest records only when they own no embedding evidence."""
+    """Remove failed-ingest records only when nobody's voice belongs to them."""
     with _transaction() as c:
         cursor = c.execute(
             "DELETE FROM demos WHERE path = ? AND NOT EXISTS "
-            "(SELECT 1 FROM embeddings WHERE embeddings.demo_id = demos.id)",
+            "(SELECT 1 FROM embeddings WHERE embeddings.demo_id = demos.id) "
+            "AND NOT EXISTS "
+            "(SELECT 1 FROM demo_speakers WHERE demo_speakers.demo_id = demos.id)",
             (str(path),),
         )
         return cursor.rowcount
@@ -328,6 +389,7 @@ def opt_out(steamid: str) -> int:
         deleted = c.execute(
             "DELETE FROM embeddings WHERE steamid = ?", (steamid,)
         ).rowcount
+        c.execute("DELETE FROM demo_speakers WHERE steamid = ?", (steamid,))
         c.execute("DELETE FROM players WHERE steamid = ?", (steamid,))
         if c.execute(
             "SELECT 1 FROM sqlite_master WHERE name = 'consent_log'"
@@ -356,6 +418,74 @@ def opted_out_players() -> list[tuple[str, str]]:
             "SELECT steamid, created_at FROM opted_out ORDER BY created_at, steamid"
         ).fetchall()
     return [(row["steamid"], row["created_at"]) for row in rows]
+
+
+# --- Speakers of a demo -----------------------------------------------------
+
+_SPEAKER_COLUMNS = (
+    "demo_id, steamid, nickname, speech_sec, "
+    "EXISTS (SELECT 1 FROM embeddings e WHERE e.demo_id = demo_speakers.demo_id "
+    "AND e.steamid = demo_speakers.steamid) AS usable"
+)
+
+
+def speakers_in_demo(demo_id: int) -> list[Speaker]:
+    """Return everyone who talked in a demo, longest first."""
+    with _connection() as c:
+        rows = c.execute(
+            f"SELECT {_SPEAKER_COLUMNS} FROM demo_speakers "
+            "WHERE demo_id = ? ORDER BY speech_sec DESC, steamid",
+            (demo_id,),
+        ).fetchall()
+    return [_row_to_speaker(row) for row in rows]
+
+
+def get_speaker(demo_id: int, steamid: str) -> Speaker | None:
+    with _connection() as c:
+        row = c.execute(
+            f"SELECT {_SPEAKER_COLUMNS} FROM demo_speakers "
+            "WHERE demo_id = ? AND steamid = ?",
+            (demo_id, steamid),
+        ).fetchone()
+    return _row_to_speaker(row) if row else None
+
+
+def _row_to_speaker(row: sqlite3.Row) -> Speaker:
+    return Speaker(
+        demo_id=row["demo_id"],
+        steamid=row["steamid"],
+        nickname=row["nickname"],
+        speech_sec=row["speech_sec"],
+        usable=bool(row["usable"]),
+    )
+
+
+def add_short_speakers(
+    speakers: list[tuple[str, str | None, float]],
+    *,
+    source: str,
+    path: str,
+    fingerprint: str | None = None,
+    name: str | None = None,
+) -> int:
+    """Remember players who talked too little for a voiceprint.
+
+    `speakers` holds (steamid, nickname, seconds of speech). Anyone who opted out
+    in the meantime is left out. Returns the demo id, see add_clip.
+    """
+    with _transaction() as c:
+        demo_id = _find_or_add_demo(c, source, path, fingerprint, name)
+        for steamid, nickname, speech_sec in speakers:
+            try:
+                _upsert_player(c, steamid, nickname)
+            except OptedOutError:
+                continue
+            c.execute(
+                "INSERT OR IGNORE INTO demo_speakers "
+                "(demo_id, steamid, nickname, speech_sec) VALUES (?, ?, ?, ?)",
+                (demo_id, steamid, nickname, speech_sec),
+            )
+        return demo_id
 
 
 # --- Embeddings -------------------------------------------------------------
@@ -404,6 +534,7 @@ def add_clip(
     source: str,
     path: str,
     fingerprint: str | None = None,
+    name: str | None = None,
     nickname: str | None = None,
 ) -> tuple[int, bool]:
     """Store every window of one embedded clip, or none of them.
@@ -415,12 +546,17 @@ def add_clip(
     """
     with _transaction() as c:
         _upsert_player(c, steamid, nickname)
-        demo_id = _find_or_add_demo(c, source, path, fingerprint)
+        demo_id = _find_or_add_demo(c, source, path, fingerprint, name)
         if c.execute(
             "SELECT 1 FROM embeddings WHERE steamid = ? AND demo_id = ?",
             (steamid, demo_id),
         ).fetchone():
             return demo_id, False
+        c.execute(
+            "INSERT OR REPLACE INTO demo_speakers "
+            "(demo_id, steamid, nickname, speech_sec) VALUES (?, ?, ?, ?)",
+            (demo_id, steamid, nickname, embedded.speech_seconds),
+        )
         for vector, chunk_sec in zip(
             embedded.chunk_vectors, embedded.chunk_seconds, strict=True
         ):
@@ -465,6 +601,22 @@ def embeddings_for(steamid: str) -> list[Embedding]:
             (steamid,),
         ).fetchall()
     return [_row_to_emb(r) for r in rows]
+
+
+def recordings_of(steamid: str) -> list[Recording]:
+    """Return one voiceprint per demo of a player, whatever its length."""
+    windows: dict[str, list[Embedding]] = {}
+    for emb in embeddings_for(steamid):
+        windows.setdefault(demo_evidence_key(emb.demo_id), []).append(emb)
+    return [
+        Recording(
+            demo_key=demo_key,
+            vector=_mean_by_player(embs)[steamid],
+            speech_sec=sum(emb.audio_sec for emb in embs),
+            preprocessing={emb.preprocessing or "none" for emb in embs},
+        )
+        for demo_key, embs in windows.items()
+    ]
 
 
 def embeddings_for_demo(demo_id: int) -> list[Embedding]:

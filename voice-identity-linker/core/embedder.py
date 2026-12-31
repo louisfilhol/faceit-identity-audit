@@ -32,6 +32,10 @@ _embedder_fn = None  # underlying encode callable
 class NotEnoughSpeechError(ValueError):
     """The clip is fine, but too little speech is left to embed it."""
 
+    def __init__(self, message: str, speech_seconds: float = 0.0) -> None:
+        super().__init__(message)
+        self.speech_seconds = speech_seconds
+
 
 @dataclass(frozen=True)
 class EmbeddingOutput:
@@ -83,7 +87,8 @@ def embed_file_detailed(
     if not ok:
         raise NotEnoughSpeechError(
             f"{path.name}: {reason} after {prepared.preprocessing} "
-            f"({prepared.speech_ratio:.0%} speech retained)"
+            f"({prepared.speech_ratio:.0%} speech retained)",
+            speech_seconds=seconds,
         )
     if seconds < config.WARN_CLIP_SEC:
         log.warning("embedding short clip %s (%s)", path.name, reason)

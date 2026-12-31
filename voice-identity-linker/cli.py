@@ -199,6 +199,7 @@ def scan(
                 source="local",
                 path=str(demo.resolve()),
                 fingerprint=demo_fingerprint(demo),
+                name=demo.name,
                 nickname=clip.nickname,
             )
             distribution = linking.is_same_person(ref, steamid, threshold=threshold)

@@ -132,8 +132,11 @@ def ingest_demo(
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
     web_upload: bool = False,
+    name: str | None = None,
 ) -> tuple[int, ExtractionResult, list[dict]]:
     """Ingest a demo and always apply success/failure retention rules.
+
+    `name` is the file name to show to the user, if it is not the one on disk.
 
     `web_upload` is only for the web layer: it allows deleting `demo_path` when
     another upload of the same match is already kept.
@@ -150,6 +153,7 @@ def ingest_demo(
                 stored_path=source_path,
                 wav_dir=wav_dir,
                 source=source,
+                name=name or source_path.name,
                 only_steamids=only_steamids,
                 progress_fn=progress_fn,
             )
@@ -201,6 +205,7 @@ def _ingest_demo(
     demo_path: str | Path,
     stored_path: str | Path,
     wav_dir: Path,
+    name: str,
     source: str = "local",
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
@@ -210,8 +215,8 @@ def _ingest_demo(
     Embeds every player whose clip is long enough — or only the players in
     `only_steamids` if given (the others are extracted to WAV but not embedded,
     which is the fast path for "check this one SteamID against a known voice").
-    Short clips are skipped with a logged reason. Players are upserted with
-    their observed nickname, except those who opted out: nothing about them is
+    Short clips are skipped with a logged reason, and their players remembered as
+    not usable. Players are upserted with their observed nickname, except those who opted out: nothing about them is
     embedded or stored.
     """
     demo_path = Path(demo_path).resolve()
@@ -219,6 +224,7 @@ def _ingest_demo(
         "source": source,
         "path": str(Path(stored_path).resolve()),
         "fingerprint": demo_fingerprint(demo_path),
+        "name": name,
     }
     demo_id = store.add_demo(**demo)
 
@@ -256,6 +262,7 @@ def _ingest_demo(
     result = extractor.extract(demo_path, output_dir=wav_dir, demo_id=demo_id)
 
     stats: list[dict] = []
+    short_speakers: list[tuple[str, str | None, float]] = []
     player_progress = [
         {
             "steamid": clip.steamid,
@@ -347,6 +354,7 @@ def _ingest_demo(
                 f"{clip.duration_sec:.1f}s",
                 reason,
             )
+            short_speakers.append((clip.steamid, clip.nickname, clip.duration_sec))
             finish(
                 {
                     "steamid": clip.steamid,
@@ -388,6 +396,7 @@ def _ingest_demo(
         except store.OptedOutError:  # opted out while being embedded
             finish(opted_out_stat)
         except embedder.NotEnoughSpeechError as e:
+            short_speakers.append((clip.steamid, clip.nickname, e.speech_seconds))
             finish(
                 {
                     "steamid": clip.steamid,
@@ -417,6 +426,9 @@ def _ingest_demo(
             f"no voice could be embedded ({len(failures)} failed): "
             f"{failures[0]['reason']}"
         )
+    # Only now: a failed ingest must leave nothing behind.
+    if short_speakers:
+        demo_id = store.add_short_speakers(short_speakers, **demo)
     return demo_id, result, stats
 
 

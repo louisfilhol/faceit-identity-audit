@@ -57,6 +57,29 @@ class IngestOutcomeTest(PipelineTestCase):
             {"short": "skipped_short", "mostly silence": "skipped_short"},
         )
 
+    def test_players_who_talked_too_little_are_remembered_as_not_usable(self):
+        self.voices = {"one": 10.0, "short": 0.5, "mostly silence": 12.0}
+        self.embed_with(
+            NotEnoughSpeechError("1.5s left", speech_seconds=1.5),
+            only_for="mostly silence",
+        )
+
+        self.ingest()
+
+        demo, speaker_count = store.all_demos()[0]
+        self.assertEqual((demo.name, speaker_count), ("match.dem", 3))
+        self.assertEqual(
+            [
+                (s.steamid, s.nickname, s.speech_sec, s.usable)
+                for s in store.speakers_in_demo(demo.id)
+            ],
+            [
+                ("one", "nick one", 30.0, True),
+                ("mostly silence", "nick mostly silence", 1.5, False),
+                ("short", "nick short", 0.5, False),
+            ],
+        )
+
     def test_already_ingested_demo_is_not_a_failure(self):
         self.assertEqual(self.ingest(), {"player": "embedded"})
         self.embed_with(OSError("model not found"))
@@ -134,6 +157,22 @@ class OptOutIngestTest(PipelineTestCase):
 
         store.opt_in(PLAYER)
         self.assertEqual(self.ingest(), {PLAYER: "embedded", OTHER: "skipped"})
+
+    def test_an_opted_out_player_with_little_speech_is_not_remembered(self):
+        self.voices = {PLAYER: 0.5, OTHER: 10.0}
+
+        def embed(path):  # OTHER is embedded after PLAYER was found too short
+            store.opt_out(PLAYER)
+            return embedding_output()
+
+        self.embed = embed
+        self.ingest()
+
+        self.assertEqual([s.steamid for s in store.speakers_in_demo(1)], [OTHER])
+        self.assertIsNone(store.get_player(PLAYER))
+
+        store.opt_out(OTHER)
+        self.assertEqual(store.speakers_in_demo(1), [])
 
     def test_opting_out_while_being_embedded_stores_nothing(self):
         def embed(path):
