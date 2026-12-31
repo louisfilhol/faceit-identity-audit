@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { SuspectLink } from "@/api/types";
 import { banCase, suspect } from "@/test/harness";
-import { whySuspect } from "./suspectText";
+import { accountsToCheck, whySuspect } from "./suspectText";
 
 const link = (nickname: string, atFirstCheck = false): SuspectLink => ({
   guid: nickname,
@@ -25,6 +25,14 @@ const why = (added_by: SuspectLink[], created: string | null, watched = 5) =>
       })),
     }),
   );
+
+it("counts the accounts of a case without calling them new", () => {
+  expect([0, 1, 3].map(accountsToCheck)).toEqual([
+    "No account to check yet",
+    "1 account to check",
+    "3 accounts to check",
+  ]);
+});
 
 describe("why an account is a suspect", () => {
   it.each([
@@ -55,6 +63,11 @@ describe("why an account is a suspect", () => {
         null,
       ),
       "Added since the ban by all 5 people you watch (a, b, c and 2 more).",
+    ],
+    [
+      "both of two people",
+      why([link("a"), link("b")], null, 2),
+      "Added since the ban by both people you watch (a and b).",
     ],
     [
       "only one person watched",

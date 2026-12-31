@@ -2,18 +2,17 @@
 /** Why an account is a suspect, from known facts only. */
 
 import type { BanCase, Suspect, SuspectLink } from "@/api/types";
-import { daysBetween, formatList, formatSpan } from "@/lib/format";
+import { daysBetween, formatNames, formatSpan, plural } from "@/lib/format";
 
-const NAMES_SHOWN = 4;
+/** Not "new accounts": some may be older than the ban. */
+export function accountsToCheck(count: number): string {
+  return count === 0
+    ? "No account to check yet"
+    : `${plural(count, "account")} to check`;
+}
 
 function names(links: SuspectLink[]): string {
-  const all = links.map((link) => link.nickname);
-  return all.length <= NAMES_SHOWN
-    ? formatList(all)
-    : formatList([
-        ...all.slice(0, NAMES_SHOWN - 1),
-        `${all.length - NAMES_SHOWN + 1} more`,
-      ]);
+  return formatNames(links.map((link) => link.nickname));
 }
 
 /** An account that was already in a list at the first check may have been there
@@ -25,7 +24,9 @@ function friendsSentence({ added_by }: Suspect, watchedCount: number): string {
     if (watchedCount === 1) return names(links);
     const count =
       links.length === watchedCount
-        ? `all ${watchedCount} people`
+        ? watchedCount === 2
+          ? "both people"
+          : `all ${watchedCount} people`
         : `${links.length} of the ${watchedCount} people`;
     return `${count} you watch (${names(links)})`;
   };

@@ -25,12 +25,6 @@ export function NewCaseFriendsPage() {
       <PageHeading title="Choose friends to watch">
         Which friends do you want to watch?
       </PageHeading>
-      <p className="lead">
-        Pick the people most likely to add{" "}
-        <b className="blue">{player.data?.nickname ?? nickname}</b>’s new
-        account: close friends and regular teammates. Only public friend lists
-        are read.
-      </p>
       {player.isError ? (
         <LoadError
           title="This player could not be loaded"

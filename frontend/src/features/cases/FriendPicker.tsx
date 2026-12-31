@@ -3,11 +3,13 @@ import { useState } from "react";
 import { Loading } from "@/components/Loading";
 import { Notice } from "@/components/Notice";
 import type { Account } from "@/api/types";
-import { formatList, plural } from "@/lib/format";
+import { formatNames, plural } from "@/lib/format";
 import { PlayerSearch } from "./PlayerSearch";
 import { useFriendsOf } from "./queries";
 
 const MAX_WATCHED = 30;
+/** From here on, the limit is worth mentioning. */
+const NEARLY_FULL = 25;
 /** Friend lists can hold hundreds of names: the filter is the way in. */
 const SHOWN_AT_FIRST = 60;
 
@@ -89,6 +91,12 @@ export function FriendPicker({
 
   return (
     <div className="picker">
+      <p className="lead">
+        The people <b className="blue">{banned.nickname}</b> played with most
+        are the best choice: they are the most likely to add a new account. Not
+        sure? Any ten will do, and you can change them later. Only public friend
+        lists are read.
+      </p>
       {friends.isPending ? (
         <Loading>Loading {banned.nickname}’s friends…</Loading>
       ) : null}
@@ -178,15 +186,17 @@ export function FriendPicker({
       <div className={watched.length > 0 ? "step-end ready" : "step-end"}>
         <p className="picked" role="status">
           {watched.length === 0 ? (
-            "Nobody picked yet. Three to ten people is a good start."
+            "Nobody picked yet."
           ) : (
             <>
               <strong>
                 {isFull
                   ? `${MAX_WATCHED} people, the most for one case:`
-                  : `${plural(watched.length, "person", "people")}:`}
+                  : watched.length >= NEARLY_FULL
+                    ? `${watched.length} of ${MAX_WATCHED} people at most:`
+                    : `${plural(watched.length, "person", "people")}:`}
               </strong>{" "}
-              {formatList(watched.map((account) => account.nickname))}
+              {formatNames(watched.map((account) => account.nickname))}
             </>
           )}
         </p>

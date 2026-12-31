@@ -49,6 +49,7 @@ describe("starting a case", () => {
     await press("button", "Choose which friends to watch");
 
     await title("Which friends do you want to watch?");
+    expect(await screen.findByText(/Any ten will do/)).toBeVisible();
     await press("button", "Start watching");
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Pick at least one person",
@@ -57,7 +58,7 @@ describe("starting a case", () => {
     await press("checkbox", "pax");
     await press("button", "Start watching");
 
-    expect(await title("1 possible new account")).toBeVisible();
+    expect(await title("1 account to check")).toBeVisible();
     expect(api.sent("POST /api/friends/cases")).toEqual([
       {
         banned_guid: "banned_guy",
@@ -140,7 +141,12 @@ describe("starting a case", () => {
     await userEvent.clear(filter);
 
     const boxes = screen.getAllByRole("checkbox");
-    for (const box of boxes.slice(0, 29)) fireEvent.click(box);
+    expect(screen.queryByText(/of 30 people/)).toBeNull();
+    for (const box of boxes.slice(0, 24)) fireEvent.click(box);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "25 of 30 people at most",
+    );
+    for (const box of boxes.slice(24, 29)) fireEvent.click(box);
     expect(screen.getByRole("status")).toHaveTextContent(
       "30 people, the most for one case",
     );
@@ -173,7 +179,9 @@ describe("the list of cases", () => {
     });
     openApp("/cases");
     expect(
-      await screen.findByRole("link", { name: /banned_guy.*2 suspects/ }),
+      await screen.findByRole("link", {
+        name: /banned_guy.*2 accounts to check/,
+      }),
     ).toHaveAttribute("href", "#/cases/7");
     expect(
       screen.getByRole("link", { name: /Unnamed player.*Not checked yet/ }),
@@ -204,10 +212,10 @@ describe("a case", () => {
     });
     openApp("/cases/7");
     await press("button", "Not them: new_guy");
-    expect(await title("No suspect yet")).toBeVisible();
+    expect(await title("No account to check yet")).toBeVisible();
     expect(screen.getByText("Not them (1)")).toBeVisible();
     await press("button", "Undo");
-    expect(await title("1 possible new account")).toBeVisible();
+    expect(await title("1 account to check")).toBeVisible();
     expect(api.sent("PUT /api/friends/cases/7/suspects/new_guy")).toEqual([
       { dismissed: true },
       { dismissed: false },
@@ -220,7 +228,7 @@ describe("a case", () => {
       "PUT /api/friends/scheduler": { ok: true },
     });
     openApp("/cases/7");
-    expect(await title("No suspect yet")).toBeVisible();
+    expect(await title("No account to check yet")).toBeVisible();
     expect(screen.getByText(/it will show up here/)).toBeVisible();
     await press("button", "Check automatically");
     expect(api.sent("PUT /api/friends/scheduler")).toEqual([
@@ -269,7 +277,7 @@ describe("a case", () => {
     await press("link", "Change who you watch");
     await press("checkbox", "nori");
     await press("button", "Save");
-    await title("1 possible new account");
+    await title("1 account to check");
     expect(api.sent("PATCH /api/friends/cases/7")).toEqual([
       { watched_guids: ["mika", "pax"] },
     ]);

@@ -11,6 +11,7 @@ import { formatAgo, formatDay, plural } from "@/lib/format";
 import { AutomaticChecksOffer } from "./AutomaticChecksOffer";
 import { CaseSettings } from "./CaseSettings";
 import { useCase, useCheckCase, useDismissSuspect } from "./queries";
+import { accountsToCheck } from "./suspectText";
 import { SuspectRow } from "./SuspectRow";
 import { WatchedPeople } from "./WatchedPeople";
 
@@ -76,10 +77,10 @@ function Case({ banCase }: { banCase: BanCase }) {
 
   // The server only counts a check in which at least one list could be read.
   const neverRead = last_checked === null;
-  let headline = "No suspect yet";
+  let headline = accountsToCheck(0);
   let lead = `When someone you watch adds an account that could be ${banned.nickname}’s, it will show up here.`;
   if (suspects.length > 0) {
-    headline = plural(suspects.length, "possible new account");
+    headline = accountsToCheck(suspects.length);
     lead =
       suspects.length === 1
         ? "This account turned up in the friend lists you watch. That is a lead, not proof: compare the voices next."
@@ -150,7 +151,10 @@ function Case({ banCase }: { banCase: BanCase }) {
         </p>
       ) : null}
       {suspects.length > 0 ? (
-        <ol className="suspects" aria-label="Suspects, most likely first">
+        <ol
+          className="suspects"
+          aria-label="Accounts to check, most likely first"
+        >
           {suspects.map((suspect) => (
             <SuspectRow
               key={suspect.guid}

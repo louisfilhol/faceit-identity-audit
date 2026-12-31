@@ -3,6 +3,7 @@ import {
   daysBetween,
   formatAgo,
   formatList,
+  formatNames,
   formatSpan,
   formatTalkTime,
 } from "./format";
@@ -38,4 +39,5 @@ it("counts calendar days and writes them in the largest fitting unit", () => {
 it("joins names", () => {
   expect(formatList(["a"])).toBe("a");
   expect(formatList(["a", "b", "c"])).toBe("a, b and c");
+  expect(formatNames(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2 more");
 });

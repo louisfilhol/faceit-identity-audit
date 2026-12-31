@@ -66,3 +66,12 @@ export function formatList(items: string[]): string {
   if (items.length < 2) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
+
+const NAMES_SHOWN = 4;
+
+/** Like `formatList`, but a long list ends with "and 12 more". */
+export function formatNames(names: string[]): string {
+  if (names.length <= NAMES_SHOWN) return formatList(names);
+  const shown = names.slice(0, NAMES_SHOWN - 1);
+  return formatList([...shown, `${names.length - shown.length} more`]);
+}

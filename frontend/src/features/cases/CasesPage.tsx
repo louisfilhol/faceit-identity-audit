@@ -5,10 +5,11 @@ import { Loading } from "@/components/Loading";
 import { LoadError } from "@/components/LoadError";
 import { PageHeading } from "@/components/PageHeading";
 import type { CaseSummary } from "@/api/types";
-import { formatDay, plural } from "@/lib/format";
+import { formatDay } from "@/lib/format";
 import { BannedPlayerForm } from "./BannedPlayerForm";
 import { HowItWorks } from "./HowItWorks";
 import { useCases } from "./queries";
+import { accountsToCheck } from "./suspectText";
 
 export function CasesPage() {
   const cases = useCases();
@@ -74,9 +75,7 @@ function CaseRow({ item }: { item: CaseSummary }) {
         <span className="case-count">
           {item.last_checked === null
             ? "Not checked yet"
-            : item.suspect_count === 0
-              ? "No suspect yet"
-              : plural(item.suspect_count, "suspect")}
+            : accountsToCheck(item.suspect_count)}
         </span>
       </Link>
     </li>
