@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 646" width="760" height="646" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+<title>More speech separates the two kinds of pairs</title>
+<rect width="760" height="646" rx="8" fill="#191919"/>
+<text x="24.0" y="32.0" font-size="17" font-weight="600" text-anchor="start" fill="#efefef">More speech separates the two kinds of pairs</text>
+<text x="24.0" y="52.0" font-size="12" font-weight="400" text-anchor="start" fill="#9c9c9c">Similarity score of two recordings, same-sex pairs. Dot: median. Line: middle 90% of pairs.</text>
+<circle cx="30.0" cy="72.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<text x="41.0" y="76.0" font-size="12" font-weight="400" text-anchor="start" fill="#9c9c9c">Two different people</text>
+<circle cx="190.0" cy="72.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="201.0" y="76.0" font-size="12" font-weight="400" text-anchor="start" fill="#9c9c9c">Same person, two recordings</text>
+<rect x="380.0" y="66.0" width="14.0" height="12.0" rx="0.0" fill="#2b2b2b"/>
+<text x="400.0" y="76.0" font-size="12" font-weight="400" text-anchor="start" fill="#9c9c9c">Unclear zone</text>
+<text x="24.0" y="112.0" font-size="13" font-weight="600" text-anchor="start" fill="#efefef">3 s of speech each</text>
+<rect x="376.6" y="122.0" width="114.0" height="120.0" rx="0.0" fill="#2b2b2b"/>
+<line x1="210.0" y1="122.0" x2="210.0" y2="242.0" stroke="#333333" stroke-width="1.0" />
+<text x="210.0" y="257.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">-0.2</text>
+<line x1="297.7" y1="122.0" x2="297.7" y2="242.0" stroke="#333333" stroke-width="1.0" />
+<text x="297.7" y="257.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.0</text>
+<line x1="385.3" y1="122.0" x2="385.3" y2="242.0" stroke="#333333" stroke-width="1.0" />
+<text x="385.3" y="257.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.2</text>
+<line x1="473.0" y1="122.0" x2="473.0" y2="242.0" stroke="#333333" stroke-width="1.0" />
+<text x="473.0" y="257.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.4</text>
+<line x1="560.7" y1="122.0" x2="560.7" y2="242.0" stroke="#333333" stroke-width="1.0" />
+<text x="560.7" y="257.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.6</text>
+<line x1="648.3" y1="122.0" x2="648.3" y2="242.0" stroke="#333333" stroke-width="1.0" />
+<text x="648.3" y="257.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.8</text>
+<line x1="736.0" y1="122.0" x2="736.0" y2="242.0" stroke="#333333" stroke-width="1.0" />
+<text x="736.0" y="257.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1.0</text>
+<text x="196.0" y="138.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Clean audiobook</text>
+<line x1="265.2" y1="130.0" x2="412.5" y2="130.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="334.5" cy="130.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="476.5" y1="138.0" x2="622.0" y2="138.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="557.2" cy="138.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="162.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Voice chat, 24 kbit/s</text>
+<line x1="272.7" y1="154.0" x2="419.1" y2="154.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="341.1" cy="154.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="459.4" y1="162.0" x2="619.4" y2="162.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="554.1" cy="162.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="186.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Voice chat, 12 kbit/s</text>
+<line x1="282.8" y1="178.0" x2="424.8" y2="178.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="350.3" cy="178.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="456.8" y1="186.0" x2="610.6" y2="186.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="552.3" cy="186.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="210.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">24 kbit/s + some noise</text>
+<line x1="266.5" y1="202.0" x2="418.2" y2="202.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="337.6" cy="202.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="422.2" y1="210.0" x2="599.2" y2="210.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="524.7" cy="210.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="234.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">12 kbit/s + loud noise</text>
+<line x1="279.7" y1="226.0" x2="442.8" y2="226.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="358.2" cy="226.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="374.8" y1="234.0" x2="579.1" y2="234.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="498.9" cy="234.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="24.0" y="290.0" font-size="13" font-weight="600" text-anchor="start" fill="#efefef">10 s of speech each</text>
+<rect x="437.9" y="300.0" width="83.3" height="120.0" rx="0.0" fill="#2b2b2b"/>
+<line x1="210.0" y1="300.0" x2="210.0" y2="420.0" stroke="#333333" stroke-width="1.0" />
+<text x="210.0" y="435.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">-0.2</text>
+<line x1="297.7" y1="300.0" x2="297.7" y2="420.0" stroke="#333333" stroke-width="1.0" />
+<text x="297.7" y="435.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.0</text>
+<line x1="385.3" y1="300.0" x2="385.3" y2="420.0" stroke="#333333" stroke-width="1.0" />
+<text x="385.3" y="435.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.2</text>
+<line x1="473.0" y1="300.0" x2="473.0" y2="420.0" stroke="#333333" stroke-width="1.0" />
+<text x="473.0" y="435.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.4</text>
+<line x1="560.7" y1="300.0" x2="560.7" y2="420.0" stroke="#333333" stroke-width="1.0" />
+<text x="560.7" y="435.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.6</text>
+<line x1="648.3" y1="300.0" x2="648.3" y2="420.0" stroke="#333333" stroke-width="1.0" />
+<text x="648.3" y="435.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.8</text>
+<line x1="736.0" y1="300.0" x2="736.0" y2="420.0" stroke="#333333" stroke-width="1.0" />
+<text x="736.0" y="435.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1.0</text>
+<text x="196.0" y="316.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Clean audiobook</text>
+<line x1="272.2" y1="308.0" x2="434.9" y2="308.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="344.6" cy="308.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="545.3" y1="316.0" x2="675.5" y2="316.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="634.3" cy="316.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="340.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Voice chat, 24 kbit/s</text>
+<line x1="276.2" y1="332.0" x2="440.6" y2="332.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="351.6" cy="332.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="543.1" y1="340.0" x2="672.9" y2="340.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="635.6" cy="340.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="364.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Voice chat, 12 kbit/s</text>
+<line x1="288.9" y1="356.0" x2="448.0" y2="356.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="362.1" cy="356.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="544.9" y1="364.0" x2="668.9" y2="364.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="627.7" cy="364.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="388.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">24 kbit/s + some noise</text>
+<line x1="268.3" y1="380.0" x2="438.4" y2="380.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="348.5" cy="380.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="536.6" y1="388.0" x2="664.6" y2="388.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="623.3" cy="388.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="412.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">12 kbit/s + loud noise</text>
+<line x1="293.3" y1="404.0" x2="479.1" y2="404.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="381.4" cy="404.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="526.5" y1="412.0" x2="665.4" y2="412.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="603.2" cy="412.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="24.0" y="468.0" font-size="13" font-weight="600" text-anchor="start" fill="#efefef">30 s of speech each</text>
+<rect x="451.1" y="478.0" width="105.2" height="120.0" rx="0.0" fill="#2b2b2b"/>
+<line x1="210.0" y1="478.0" x2="210.0" y2="598.0" stroke="#333333" stroke-width="1.0" />
+<text x="210.0" y="613.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">-0.2</text>
+<line x1="297.7" y1="478.0" x2="297.7" y2="598.0" stroke="#333333" stroke-width="1.0" />
+<text x="297.7" y="613.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.0</text>
+<line x1="385.3" y1="478.0" x2="385.3" y2="598.0" stroke="#333333" stroke-width="1.0" />
+<text x="385.3" y="613.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.2</text>
+<line x1="473.0" y1="478.0" x2="473.0" y2="598.0" stroke="#333333" stroke-width="1.0" />
+<text x="473.0" y="613.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.4</text>
+<line x1="560.7" y1="478.0" x2="560.7" y2="598.0" stroke="#333333" stroke-width="1.0" />
+<text x="560.7" y="613.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.6</text>
+<line x1="648.3" y1="478.0" x2="648.3" y2="598.0" stroke="#333333" stroke-width="1.0" />
+<text x="648.3" y="613.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.8</text>
+<line x1="736.0" y1="478.0" x2="736.0" y2="598.0" stroke="#333333" stroke-width="1.0" />
+<text x="736.0" y="613.0" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1.0</text>
+<text x="196.0" y="494.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Clean audiobook</text>
+<line x1="269.6" y1="486.0" x2="436.2" y2="486.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="347.2" cy="486.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="581.7" y1="494.0" x2="698.3" y2="494.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="667.6" cy="494.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="518.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Voice chat, 24 kbit/s</text>
+<line x1="278.8" y1="510.0" x2="443.2" y2="510.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="355.5" cy="510.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="579.5" y1="518.0" x2="699.2" y2="518.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="668.1" cy="518.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="542.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Voice chat, 12 kbit/s</text>
+<line x1="291.1" y1="534.0" x2="458.1" y2="534.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="370.0" cy="534.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="573.4" y1="542.0" x2="699.6" y2="542.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="670.7" cy="542.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="566.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">24 kbit/s + some noise</text>
+<line x1="272.2" y1="558.0" x2="445.8" y2="558.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="353.3" cy="558.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="572.5" y1="566.0" x2="694.8" y2="566.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="663.2" cy="566.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+<text x="196.0" y="590.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">12 kbit/s + loud noise</text>
+<line x1="297.2" y1="582.0" x2="495.8" y2="582.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<circle cx="397.6" cy="582.0" r="5" fill="#e76624" stroke="#191919" stroke-width="2"/>
+<line x1="560.2" y1="590.0" x2="693.0" y2="590.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="661.9" cy="590.0" r="5" fill="#338ced" stroke="#191919" stroke-width="2"/>
+</svg>

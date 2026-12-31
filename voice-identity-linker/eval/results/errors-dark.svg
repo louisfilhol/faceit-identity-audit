@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 516" width="760" height="516" role="img" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+<title>How often the answer is wrong or unclear</title>
+<rect width="760" height="516" rx="8" fill="#191919"/>
+<text x="24.0" y="32.0" font-size="17" font-weight="600" text-anchor="start" fill="#efefef">How often the answer is wrong or unclear</text>
+<text x="24.0" y="52.0" font-size="12" font-weight="400" text-anchor="start" fill="#9c9c9c">Share of same-sex pairs, voice-chat quality, speakers never used to set the limits. Thin line: 95% interval.</text>
+<text x="24.0" y="92.0" font-size="13" font-weight="600" text-anchor="start" fill="#efefef">Two different people</text>
+<text x="24.0" y="134.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">3 s each</text>
+<text x="200.0" y="125.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Wrong “same”</text>
+<rect x="210.0" y="114.0" width="1.2" height="14.0" rx="3" fill="#e76624"/>
+<line x1="210.1" y1="121.0" x2="213.5" y2="121.0" stroke="#efefef" stroke-width="1.0" />
+<text x="221.5" y="125.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">0.1%</text>
+<text x="200.0" y="147.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Unclear</text>
+<rect x="210.0" y="136.0" width="185.1" height="14.0" rx="3" fill="#9c9c9c"/>
+<line x1="343.2" y1="143.0" x2="469.5" y2="143.0" stroke="#efefef" stroke-width="1.0" />
+<text x="477.5" y="147.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">21.0%</text>
+<text x="24.0" y="192.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">10 s each</text>
+<text x="200.0" y="183.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Wrong “same”</text>
+<rect x="210.0" y="172.0" width="1.0" height="14.0" rx="3" fill="#e76624"/>
+<line x1="210.1" y1="179.0" x2="211.9" y2="179.0" stroke="#efefef" stroke-width="1.0" />
+<text x="219.9" y="183.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">0.1%</text>
+<text x="200.0" y="205.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Unclear</text>
+<rect x="210.0" y="194.0" width="44.7" height="14.0" rx="3" fill="#9c9c9c"/>
+<line x1="235.0" y1="201.0" x2="284.9" y2="201.0" stroke="#efefef" stroke-width="1.0" />
+<text x="292.9" y="205.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">5.1%</text>
+<text x="24.0" y="250.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">30 s each</text>
+<text x="200.0" y="241.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Wrong “same”</text>
+<rect x="210.0" y="230.0" width="1.0" height="14.0" rx="3" fill="#e76624"/>
+<line x1="210.0" y1="237.0" x2="210.7" y2="237.0" stroke="#efefef" stroke-width="1.0" />
+<text x="218.7" y="241.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">0.0%</text>
+<text x="200.0" y="263.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Unclear</text>
+<rect x="210.0" y="252.0" width="40.4" height="14.0" rx="3" fill="#9c9c9c"/>
+<line x1="229.6" y1="259.0" x2="281.0" y2="259.0" stroke="#efefef" stroke-width="1.0" />
+<text x="289.0" y="263.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">4.6%</text>
+<text x="24.0" y="296.0" font-size="13" font-weight="600" text-anchor="start" fill="#efefef">Same person</text>
+<text x="24.0" y="338.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">3 s each</text>
+<text x="200.0" y="329.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Wrong “different”</text>
+<rect x="210.0" y="318.0" width="25.2" height="14.0" rx="3" fill="#338ced"/>
+<line x1="210.0" y1="325.0" x2="272.7" y2="325.0" stroke="#efefef" stroke-width="1.0" />
+<text x="280.7" y="329.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">2.9%</text>
+<text x="200.0" y="351.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Unclear</text>
+<rect x="210.0" y="340.0" width="303.1" height="14.0" rx="3" fill="#9c9c9c"/>
+<line x1="435.9" y1="347.0" x2="590.0" y2="347.0" stroke="#efefef" stroke-width="1.0" />
+<text x="598.0" y="351.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">34.3%</text>
+<text x="24.0" y="396.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">10 s each</text>
+<text x="200.0" y="387.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Wrong “different”</text>
+<rect x="210.0" y="376.0" width="1.9" height="14.0" rx="3" fill="#338ced"/>
+<line x1="210.0" y1="383.0" x2="216.0" y2="383.0" stroke="#efefef" stroke-width="1.0" />
+<text x="224.0" y="387.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">0.2%</text>
+<text x="200.0" y="409.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Unclear</text>
+<rect x="210.0" y="398.0" width="99.7" height="14.0" rx="3" fill="#9c9c9c"/>
+<line x1="257.3" y1="405.0" x2="371.5" y2="405.0" stroke="#efefef" stroke-width="1.0" />
+<text x="379.5" y="409.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">11.3%</text>
+<text x="24.0" y="454.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">30 s each</text>
+<text x="200.0" y="445.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Wrong “different”</text>
+<rect x="210.0" y="434.0" width="1.0" height="14.0" rx="3" fill="#338ced"/>
+<line x1="210.0" y1="441.0" x2="213.1" y2="441.0" stroke="#efefef" stroke-width="1.0" />
+<text x="221.1" y="445.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">0.1%</text>
+<text x="200.0" y="467.0" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">Unclear</text>
+<rect x="210.0" y="456.0" width="89.1" height="14.0" rx="3" fill="#9c9c9c"/>
+<line x1="247.6" y1="463.0" x2="364.9" y2="463.0" stroke="#efefef" stroke-width="1.0" />
+<text x="372.9" y="467.0" font-size="12" font-weight="400" text-anchor="start" fill="#efefef">10.1%</text>
+</svg>
