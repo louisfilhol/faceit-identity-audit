@@ -2,11 +2,11 @@
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Loading } from "@/components/Loading";
 import { LoadError } from "@/components/LoadError";
-import { Notice } from "@/components/Notice";
 import { PageHeading } from "@/components/PageHeading";
 import { isDemoMode } from "@/demo/demoMode";
 import { ExampleCard } from "@/demo/ExampleCard";
 import { useHealth } from "@/layout/useHealth";
+import { VoiceProblem } from "@/layout/VoiceProblem";
 import { DemoSlot } from "./DemoSlot";
 import { useDemos } from "./queries";
 import {
@@ -17,14 +17,15 @@ import {
   type Side,
 } from "./selection";
 import { useUploads } from "./uploadsContext";
+import { WhereToGetDemo } from "./WhereToGetDemo";
 
 /** Step 1: which two demos. */
 export function AddDemosPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const demos = useDemos();
-  const { start, uploads } = useUploads();
-  const { voiceMissing } = useHealth();
+  const { start } = useUploads();
+  const { voiceProblem } = useHealth();
   const selection = readSelection(params);
 
   const setDemo = (side: Side, demoId: number | undefined) => {
@@ -39,9 +40,6 @@ export function AddDemosPage() {
     demos.data?.find((demo) => demo.demo_id === id);
   const demo1 = findDemo(selection.demo1);
   const demo2 = findDemo(selection.demo2);
-  const isAnalysing = ["demo-1", "demo-2"].some(
-    (slot) => uploads[slot]?.state === "analysing",
-  );
 
   return (
     <>
@@ -53,17 +51,13 @@ export function AddDemosPage() {
 
       {isDemoMode() && !demo1 && !demo2 ? <ExampleCard /> : null}
 
-      {voiceMissing ? (
-        <Notice
-          tone="problem"
-          title="Voice comparison isn’t installed on this computer"
-        >
-          <p>
-            Run <code>./setup.sh</code> in the project folder, then start the
-            app again. Finding a banned player works without it.
-          </p>
-        </Notice>
-      ) : demos.isError ? (
+      <VoiceProblem>
+        {demos.data?.length
+          ? "You can still compare players in the demos you already added."
+          : "You can still use Find a banned player."}
+      </VoiceProblem>
+
+      {demos.isError && voiceProblem ? null : demos.isError ? (
         <LoadError
           title="Your demos could not be loaded"
           error={demos.error}
@@ -100,14 +94,23 @@ export function AddDemosPage() {
               </Link>
             ) : (
               <p className="soft">
-                {isAnalysing
-                  ? "You can choose the players once both demos are ready."
-                  : demo1 || demo2
-                    ? "Add the other demo to continue."
-                    : "Both players in the same match? Use the same demo twice."}
+                {demo1 || demo2
+                  ? "Add the other demo to choose the players."
+                  : "Once both demos are ready, you choose the players. Both in the same match? Use the same demo twice."}
               </p>
             )}
           </div>
+          {demo1 && demo2 ? null : demos.data.length === 0 ? (
+            <section>
+              <h2>Where to get a demo</h2>
+              <WhereToGetDemo />
+            </section>
+          ) : (
+            <details className="where-to-get">
+              <summary>Where to get a demo</summary>
+              <WhereToGetDemo />
+            </details>
+          )}
         </>
       )}
     </>

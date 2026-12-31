@@ -7,6 +7,9 @@ export interface Health {
   status: string;
   friends_configured: boolean;
   voice_available: boolean;
+  /** One sentence when demos can't be analysed on this computer. Servers
+   * older than this field leave it out. */
+  voice_problem?: string | null;
 }
 
 // ---------------------------------------------------------------- voice

@@ -65,6 +65,13 @@
   border-style: solid;
 }
 
+.drop-zone.closed {
+  border-color: var(--line);
+  background: none;
+  color: var(--soft);
+  cursor: default;
+}
+
 .drop-zone:focus-within {
   outline: 3px solid var(--text);
   outline-offset: 3px;
@@ -272,7 +279,7 @@
 /* ---------------------------------------------------------- 3. the answer */
 
 .scale {
-  margin: 44px 0 60px;
+  margin: 40px 0 60px;
 }
 
 .scale-track {
@@ -405,12 +412,25 @@
   background: var(--side);
 }
 
-.clip-credit {
+.sample-note {
   margin-top: 16px;
 }
 
-.certainty p + p {
-  margin-top: 10px;
+.sample-note strong {
+  color: var(--text);
+}
+
+.caution {
+  margin-top: 6px;
+  font-weight: 600;
+}
+
+.where-to-get {
+  margin-top: 20px;
+}
+
+.where-to-get p {
+  margin-top: 6px;
 }
 
 .more-demos {

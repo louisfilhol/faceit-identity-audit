@@ -2,6 +2,7 @@
 import { useState, type DragEvent } from "react";
 import { isDemoMode } from "@/demo/demoMode";
 import { sampleDemoFile } from "@/demo/sampleDemo";
+import { useHealth } from "@/layout/useHealth";
 
 const ACCEPTED = ".dem,.zst,.gz";
 
@@ -14,6 +15,17 @@ export function DropZone({
   onFiles: (files: File[]) => void;
 }) {
   const [over, setOver] = useState(false);
+  const { voiceProblem } = useHealth();
+
+  // <VoiceProblem> says why, once for the whole screen.
+  if (voiceProblem) {
+    return (
+      <div className="drop-zone closed">
+        <span className="drop-title">{title}</span>
+        <span>Adding demos is off</span>
+      </div>
+    );
+  }
 
   // The public demo has no server to read a file with.
   if (isDemoMode()) {

@@ -13,6 +13,8 @@ import {
   useSpeakers,
   type Recording,
 } from "@/features/compare/queries";
+import { WhereToGetDemo } from "@/features/compare/WhereToGetDemo";
+import { VoiceProblem } from "@/layout/VoiceProblem";
 import { demosPath, resultPath } from "@/features/compare/selection";
 import { formatTalkTime } from "@/lib/format";
 import { useCase } from "./queries";
@@ -43,7 +45,7 @@ export function SuspectVoicePage() {
           ) : banCase.isPending ? (
             <Loading>Loading the case…</Loading>
           ) : (
-            <Notice title="This account is no longer a suspect in this case" />
+            <Notice title="This account is no longer in this case" />
           )}
         </>
       )}
@@ -116,6 +118,7 @@ function FindRecordings({
           ? `Add a demo of a match where ${missing[0]} talks. The voices are compared as soon as it is analysed.`
           : "Add one demo where each of them talks. The voices are compared as soon as both are analysed."}
       </p>
+      <VoiceProblem />
       <div className="two">
         <RecordingSlot
           nickname={banned.nickname}
@@ -132,11 +135,7 @@ function FindRecordings({
       </div>
       <section>
         <h2>Where to get a demo</h2>
-        <p>
-          Open the player’s profile on FACEIT, open one of their matches, and
-          download the demo from the match page. Pick a recent match: older
-          demos are deleted by FACEIT.
-        </p>
+        <WhereToGetDemo />
       </section>
     </>
   );
