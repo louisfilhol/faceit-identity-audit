@@ -25,6 +25,9 @@ API (verified, no auth required):
     unknown nickname -> 404 err_nf0. Note the plural "nicknames" — the
     singular /nickname/{x} path from older docs is dead.
 
+    GET https://www.faceit.com/api/users/v1/users/{user_id}
+    The same user payload, by GUID.
+
 Usage:
     python faceit_friends.py            # check all accounts, one-shot
     python faceit_friends.py --once     # same, explicit
@@ -60,6 +63,7 @@ WEBHOOK_PLACEHOLDER = "PASTE_YOUR_WEBHOOK_HERE"  # as in config.example.json
 
 API_BASE = "https://www.faceit.com/api/friends/v1/users"
 NICKNAME_API = "https://www.faceit.com/api/users/v1/nicknames"
+USER_API = "https://www.faceit.com/api/users/v1/users"
 PAGE_LIMIT = 100  # API rejects >100
 MAX_PAGES = 50  # safety cap (5000 friends)
 PER_ACCOUNT_DELAY_S = 1.0  # be nice to the endpoint
@@ -106,6 +110,15 @@ class ApiError(Exception):
         super().__init__(f"HTTP {status}: {body[:200]}")
         self.status = status
         self.body = body
+
+
+def explain_error(error: ApiError) -> str:
+    """Say what went wrong on FACEIT's side, for someone who is not technical."""
+    if error.status == 404:
+        return "FACEIT has no public friend list for this account."
+    if error.status == 0:
+        return "FACEIT could not be reached. Try again in a few minutes."
+    return "FACEIT did not return the complete friend list. Try again in a few minutes."
 
 
 def _http_get_json(url: str) -> dict:
@@ -245,6 +258,39 @@ def resolve_payload(nickname: str) -> dict:
             f"(registration_status={status})",
         )
     return payload
+
+
+def lookup_payload(raw: str) -> dict:
+    """Return the FACEIT user payload for a nickname, profile URL or GUID.
+
+    Unlike resolve_payload, this accepts accounts that are not active: a banned
+    player must still be found.
+    """
+    parsed = parse_player_input(raw)
+    if not parsed:
+        raise ApiError(400, "empty input")
+    kind, value = parsed
+    base = USER_API if kind == "guid" else NICKNAME_API
+    data = _http_get_json(f"{base}/{urllib.parse.quote(value, safe='')}")
+    payload = data.get("payload")
+    if not isinstance(payload, dict) or not payload.get("id"):
+        raise ApiError(404, "no such player")
+    return payload
+
+
+def player_profile(payload: dict) -> dict:
+    """Keep the useful fields of a user payload. Missing values stay None."""
+    cs2 = (payload.get("games") or {}).get("cs2") or {}
+    steam = (payload.get("platforms") or {}).get("steam") or {}
+    steamid = cs2.get("game_id") or steam.get("id64")
+    return {
+        "guid": payload["id"],
+        "nickname": payload.get("nickname") or None,
+        "avatar": payload.get("avatar") or None,
+        "country": payload.get("country") or None,
+        "steamid": str(steamid) if steamid else None,
+        "created_at": payload.get("created_at") or payload.get("activated_at") or None,
+    }
 
 
 def account_guid(account: dict) -> tuple[str | None, dict | None, str | None]:
