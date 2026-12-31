@@ -104,7 +104,10 @@ even if the player was never seen, and in one transaction it:
 - adds their SteamID and the date to the exclusion list. That is the only record
   kept.
 
-WAVs of that player kept with `DELETE_WAV_AFTER_EMBEDDING=0` are deleted too.
+WAVs of that player kept with `DELETE_WAV_AFTER_EMBEDDING=0` are deleted too, and
+so is any audio left by an ingest that was killed. An ingest that is still running
+keeps its temporary WAVs, including that player's, until it ends: it cannot store
+their voiceprint, and it deletes the WAVs when it finishes.
 Later ingests report the player as `skipped_opted_out`: nothing about them is
 embedded or stored, and their temporary WAV is always removed. `verify`, `match`,
 and `scan` refuse an excluded SteamID with an explicit message.
@@ -145,8 +148,8 @@ data/
 ```
 
 Each ingest works in its own `data/wav/.ingest-*` directory, which is removed
-when it ends. If the process is killed, the next ingest or web server start
-removes it. By default only the original demo file remains; set
+when it ends. If the process is killed, the next ingest, `opt-out`, or web server
+start removes it. By default only the original demo file remains; set
 `DELETE_WAV_AFTER_EMBEDDING=0` or `RETAIN_COMPRESSED_DEMO_ONLY=0` to keep the
 extracted WAVs or the decompressed demo.
 

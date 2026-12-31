@@ -317,7 +317,9 @@ def opt_out(steamid: str) -> int:
         ).fetchone():
             c.execute("DELETE FROM consent_log WHERE steamid = ?", (steamid,))
     # After the commit, so an ingest that is just finishing sees the opt-out or
-    # has already moved its WAVs here.
+    # has already moved its WAVs here. An ingest still running keeps its working
+    # directory, but cannot store this player and deletes it when it ends.
+    storage.remove_abandoned_workdirs(config.WAV_DIR)
     storage.delete_player_wavs(config.WAV_DIR, steamid)
     return deleted
 

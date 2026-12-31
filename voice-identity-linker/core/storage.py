@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import tempfile
@@ -81,33 +82,48 @@ def private_workdir(parent: str | Path) -> Iterator[Path]:
     """Yield a new directory that belongs to one ingest and is always removed.
 
     Everything an ingest generates lives here, so cleaning up can never touch a
-    file that existed before.
+    file that existed before. The directory stays locked while it is in use; the
+    system releases the lock when the process ends, even if it is killed.
     """
     parent = Path(parent)
     parent.mkdir(parents=True, exist_ok=True)
     remove_abandoned_workdirs(parent)
-    with tempfile.TemporaryDirectory(
-        prefix=f"{WORKDIR_PREFIX}{os.getpid()}-", dir=parent
-    ) as directory:
-        yield Path(directory)
+    with _open_directory(parent) as parent_fd:
+        # Held until the new directory is locked, so no sweep runs in between.
+        fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        workdir = Path(tempfile.mkdtemp(prefix=WORKDIR_PREFIX, dir=parent))
+        workdir_fd = os.open(workdir, os.O_RDONLY)
+        fcntl.flock(workdir_fd, fcntl.LOCK_EX)
+    try:
+        yield workdir
+    finally:
+        try:
+            shutil.rmtree(workdir)
+        finally:
+            os.close(workdir_fd)
 
 
 def remove_abandoned_workdirs(parent: str | Path) -> None:
-    """Delete working directories left by a process that no longer exists."""
-    for workdir in Path(parent).glob(f"{WORKDIR_PREFIX}*"):
-        pid = workdir.name.removeprefix(WORKDIR_PREFIX).split("-")[0]
-        if pid.isdigit() and not _process_exists(int(pid)):
-            shutil.rmtree(workdir, ignore_errors=True)
+    """Delete the working directories of killed processes, never one in use."""
+    with _open_directory(parent) as parent_fd:
+        fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        for workdir in Path(parent).glob(f"{WORKDIR_PREFIX}*"):
+            try:
+                with _open_directory(workdir) as fd:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    shutil.rmtree(workdir)
+            except (BlockingIOError, FileNotFoundError):
+                continue  # in use, or its ingest just finished
 
 
-def _process_exists(pid: int) -> bool:
+@contextmanager
+def _open_directory(path: str | Path) -> Iterator[int]:
+    """Yield a file descriptor for a directory; closing it releases its lock."""
+    fd = os.open(path, os.O_RDONLY)
     try:
-        os.kill(pid, 0)  # signal 0 only checks that the process exists
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+        yield fd
+    finally:
+        os.close(fd)
 
 
 def delete_player_wavs(parent: str | Path, steamid: str) -> None:

@@ -163,7 +163,7 @@ def scan(
     console.rule(f"[cyan]{demo.name}")
     console.print(f"extracting {demo.name} ...")
     with storage.private_workdir(config.WAV_DIR) as workdir:
-        result = extractor.extract(demo, output_dir=workdir)
+        result = extractor.extract(demo, output_dir=workdir / "wav")
         clip = next((c for c in result.clips if c.steamid == steamid), None)
         if clip is None:
             err.print(f"[red]{steamid} not found in this demo.[/] Players present:")

@@ -22,6 +22,7 @@ from core.embedder import EmbeddingOutput  # noqa: E402
 from core.models import Clip, ExtractionResult  # noqa: E402
 
 from web.main import app  # noqa: E402
+from web.routers import voice  # noqa: E402
 
 ALICE = "76561198000000001"
 BOB = "76561198000000002"
@@ -142,6 +143,14 @@ class VoiceApiTest(unittest.TestCase):
         self.assertEqual(self.statuses(), {ALICE: "embedded", BOB: "skipped"})
         self.assertEqual(self.rows("embeddings", ALICE), 1)
         self.assertEqual(self.verify().status_code, 200)
+
+    def test_server_start_removes_the_audio_of_a_killed_ingest(self):
+        abandoned = config.WAV_DIR / ".ingest-x" / "wav"
+        abandoned.mkdir(parents=True)
+
+        voice.cleanup_orphaned_uploads()
+
+        self.assertEqual(list(config.WAV_DIR.iterdir()), [])
 
     def test_opt_out_errors(self):
         invalid = self.client.put("/api/voice/opt-outs/not-a-steamid")

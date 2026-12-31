@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import gzip
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cli
 import config
 from core import pipeline, storage, store
 
@@ -120,21 +122,84 @@ class IngestArtifactsTest(PipelineTestCase):
         self.assertTrue(original.exists())
 
 
-class AbandonedWorkdirTest(unittest.TestCase):
-    def test_only_directories_of_dead_processes_are_removed(self):
-        finished = subprocess.Popen([sys.executable, "-c", ""])
-        finished.wait()
-        with tempfile.TemporaryDirectory() as directory:
-            parent = Path(directory)
-            abandoned = parent / f".ingest-{finished.pid}-x"
-            active = parent / f".ingest-{os.getpid()}-x"
-            kept_wavs = parent / "match"
-            for path in (abandoned, active, kept_wavs):
-                path.mkdir()
+# Ingests a demo with fakes and hangs while embedding, until it is killed.
+HANGING_INGEST = """
+import sys, time
+from pathlib import Path
+import config
+from core import pipeline
+from core.models import Clip, ExtractionResult
 
-            storage.remove_abandoned_workdirs(parent)
+data = Path(sys.argv[1])
+config.DATA_DIR, config.DB_PATH = data, data / "voiceprints.db"
+config.DEMOS_DIR, config.WAV_DIR = data / "demos", data / "wav"
+config.MIN_FREE_DISK_BYTES = 0
 
-            self.assertEqual(set(parent.iterdir()), {active, kept_wavs})
+def extract(demo_path, output_dir, demo_id=None):
+    output_dir.mkdir(parents=True)
+    wav = output_dir / "match_nick_76561198000000001.wav"
+    wav.write_bytes(b"audio")
+    clip = Clip("76561198000000001", str(wav), 10.0)
+    return ExtractionResult(demo_id, str(output_dir), [clip])
+
+def embed(path):
+    print("embedding", flush=True)
+    time.sleep(60)
+
+pipeline.extractor.extract = extract
+pipeline.embedder.embed_file_detailed = embed
+pipeline.ingest_demo(sys.argv[2])
+"""
+
+
+class AbandonedWorkdirTest(PipelineTestCase):
+    def _wavs(self) -> list[Path]:
+        return list(config.WAV_DIR.rglob("*.wav"))
+
+    def test_opt_out_removes_the_audio_of_a_killed_ingest(self):
+        demo = self.root / "match.dem"
+        demo.write_bytes(b"demo")
+        ingest = subprocess.Popen(
+            [sys.executable, "-c", HANGING_INGEST, str(self.data), str(demo)],
+            cwd=Path(cli.__file__).parent,
+            stdout=subprocess.PIPE,
+        )
+        with ingest:
+            try:
+                self.assertEqual(ingest.stdout.readline(), b"embedding\n")
+                # Still running: its directory belongs to it.
+                store.opt_out("76561198000000001")
+                self.assertEqual(len(self._wavs()), 1)
+            finally:
+                ingest.kill()
+        self.assertEqual(ingest.returncode, -signal.SIGKILL)
+        self.assertEqual(len(self._wavs()), 1)
+
+        store.opt_out("76561198000000001")
+
+        self.assertEqual(list(config.WAV_DIR.iterdir()), [])
+
+    def test_a_reused_pid_does_not_protect_an_abandoned_directory(self):
+        # As left by a killed process whose PID now belongs to this one.
+        abandoned = config.WAV_DIR / f".ingest-{os.getpid()}-x"
+        abandoned.mkdir(parents=True)
+        kept_wavs = config.WAV_DIR / "match"
+        kept_wavs.mkdir()
+
+        with storage.private_workdir(config.WAV_DIR) as active:
+            storage.remove_abandoned_workdirs(config.WAV_DIR)
+            self.assertEqual(set(config.WAV_DIR.iterdir()), {active, kept_wavs})
+
+        self.assertEqual(list(config.WAV_DIR.iterdir()), [kept_wavs])
+
+    def test_the_next_ingest_sweeps(self):
+        (config.WAV_DIR / ".ingest-x" / "wav").mkdir(parents=True)
+        demo = self.root / "match.dem"
+        demo.write_bytes(b"demo")
+
+        pipeline.ingest_demo(demo)
+
+        self.assertEqual(list(config.WAV_DIR.iterdir()), [])
 
 
 if __name__ == "__main__":
