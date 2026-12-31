@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { PageHeading } from "@/components/PageHeading";
+import { isDemoMode } from "@/demo/demoMode";
+import { playersWithClip } from "@/demo/voices";
+import { formatList } from "@/lib/format";
 import { PlayerColumn } from "./PlayerColumn";
 import { useSpeakers } from "./queries";
 import {
@@ -67,6 +70,12 @@ export function ChoosePlayersPage() {
           }
         />
       </div>
+      {isDemoMode() && selection.closest ? (
+        <p className="soft sample-note">
+          Only {formatList(playersWithClip)} were really compared. The other
+          results are invented.
+        </p>
+      ) : null}
       <div
         className={`actions step-end ${voice1 && voice2 && !isSameVoice ? "ready" : ""}`}
       >

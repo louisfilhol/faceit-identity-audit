@@ -42,7 +42,9 @@ describe("comparing two players, from the first screen to the answer", () => {
     await userEvent.click(
       within(await slot("Demo 1")).getByRole("button", { name: /mirage/ }),
     );
-    expect(screen.getByText("Add the other demo to continue.")).toBeVisible();
+    expect(
+      screen.getByText("Add the other demo to choose the players."),
+    ).toBeVisible();
     await userEvent.click(
       within(await slot("Demo 2")).getByRole("button", { name: /inferno/ }),
     );
@@ -210,10 +212,63 @@ describe("the first screen without demos", () => {
     expect(await slot("Demo 1")).toBeVisible();
   });
 
-  it("says how to install voice comparison when it is missing", async () => {
-    mockApi({ "GET /api/health": { status: "ok", voice_available: false } });
+  it("says where to get a demo", async () => {
+    const { unmount } = openWith([]);
+    expect(await screen.findByText(/download the demo/)).toBeVisible();
+    unmount();
+    openWith(demos);
+    const summary = await screen.findByText("Where to get a demo");
+    expect(screen.getByText(/download the demo/)).not.toBeVisible();
+    await userEvent.click(summary);
+    expect(screen.getByText(/download the demo/)).toBeVisible();
+  });
+
+  function openWith(stored: typeof demos) {
+    mockApi({ "GET /api/voice/demos": stored });
+    return openApp();
+  }
+});
+
+describe("when demos can't be analysed on this computer", () => {
+  const problem =
+    "The app isn't fully installed. Run ./setup.sh again, then restart it.";
+  const broken = {
+    "GET /api/health": {
+      status: "ok",
+      voice_available: true,
+      voice_problem: problem,
+    },
+  };
+
+  it("says so before a file is chosen, and keeps stored demos usable", async () => {
+    mockApi(broken);
+    openApp();
+    const first = within(await slot("Demo 1"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(problem);
+    expect(screen.queryByLabelText(/Drag/)).toBeNull();
+    await userEvent.click(first.getByRole("button", { name: /mirage/ }));
+    expect(
+      await first.findByRole("button", { name: "Change demo 1" }),
+    ).toBeVisible();
+  });
+
+  it("doesn't offer another demo below an answer", async () => {
+    mockApi(broken);
+    openApp(resultAddress);
+    expect(await screen.findByRole("alert")).toHaveTextContent(problem);
+    expect(
+      screen.queryByRole("button", { name: "Add another demo" }),
+    ).toBeNull();
+  });
+
+  it("shows one message when the voice part is missing altogether", async () => {
+    mockApi({
+      "GET /api/health": { status: "ok", voice_available: false },
+      "GET /api/voice/demos": refuse(500, "voice module unavailable"),
+    });
     openApp();
     expect(await screen.findByRole("alert")).toHaveTextContent("./setup.sh");
+    expect(await screen.findAllByRole("alert")).toHaveLength(1);
   });
 });
 
@@ -425,9 +480,14 @@ describe("the answer", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Add another demo" }),
     );
+    const { a } = comparison();
     api.set(
       "POST /api/voice/compare",
-      comparison({ confidence: "high", warnings: [] }),
+      comparison({
+        a: { ...a, recordings: 2 },
+        confidence: "high",
+        warnings: [],
+      }),
     );
     await upload("Another demo of alpha or bravo", demoFile("mirage.dem"));
     expect(
@@ -436,6 +496,25 @@ describe("the answer", () => {
     expect(
       await screen.findByText("This is very likely the same person."),
     ).toBeVisible();
+  });
+
+  it("doesn't claim that a demo it already had changed the answer", async () => {
+    const api = mockApi({
+      "POST /api/voice/ingest": { job_id: "j1" },
+      "GET /api/voice/ingest/j1": job({
+        status: "completed",
+        result: { demo_id: 1 },
+      }),
+    });
+    openApp(resultAddress);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add another demo" }),
+    );
+    await upload("Another demo of alpha or bravo", demoFile("mirage.dem"));
+    expect(
+      await screen.findByText("mirage.dem was already part of this answer."),
+    ).toBeVisible();
+    expect(api.sent("POST /api/voice/compare").length).toBeGreaterThan(1);
   });
 
   it("shows why two voices can't be compared, and a way out", async () => {

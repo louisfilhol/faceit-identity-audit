@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { clipUrl } from "@/api/voice";
 import type { ComparedVoice } from "@/api/types";
+import { isDemoMode } from "@/demo/demoMode";
 import { nameOf } from "./playerName";
 import type { Side } from "./selection";
 import { useWaveform } from "./waveform";
@@ -68,7 +69,9 @@ export function ClipPlayer({
         <p className="clip-name">{name}</p>
         <p className="soft">
           {url === null
-            ? "There is no clip to play for this player."
+            ? isDemoMode()
+              ? "This sample player has no recording."
+              : "There is no clip to play for this player."
             : failed
               ? "This clip could not be played."
               : `The clearest seconds of demo ${side}`}

@@ -11,8 +11,6 @@ import type {
   Comparison,
   IngestJob,
   NewCase,
-  RemovedPlayer,
-  Speaker,
   VoiceRef,
 } from "@/api/types";
 import {
@@ -24,15 +22,14 @@ import {
   updateCase,
 } from "./demoCases";
 import {
-  afterTheBan,
-  banned,
-  beforeTheBan,
-  daysAgo,
-  friendsOfOsprey,
-  person,
-  sampleDemo,
-} from "./story";
-import { confidenceOf, limits, positionOf, scoreOf, verdictOf } from "./voices";
+  compareRecordings,
+  findDemo,
+  isRemoved,
+  removed,
+  stored,
+} from "./library";
+import { banned, daysAgo, friendsOfOsprey, person, sampleDemo } from "./story";
+import { confidenceOf, limits, positionOf, verdictOf } from "./voices";
 
 const json = (body: unknown, status = 200) =>
   new Response(status === 204 ? null : JSON.stringify(body), { status });
@@ -43,67 +40,45 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const CHECK_MS = 2500;
 const SECONDS_PER_VOICE = 1.4;
 
-const stored = [afterTheBan, beforeTheBan];
-const removed: RemovedPlayer[] = [];
 const jobs = new Map<string, number>();
 let schedule: CheckSchedule = { enabled: false, interval_minutes: 5 };
 let discord = { discord_webhook: "", discord_ping: "" };
 
-const isRemoved = (steamid: string) =>
-  removed.some((player) => player.steamid === steamid);
-
-/** Also knows the sample demo before it is added, for reloaded addresses. */
-function findDemo(id: number) {
-  const found = [...stored, sampleDemo].find((d) => d.demo.demo_id === id);
-  return (
-    found && {
-      demo: found.demo,
-      speakers: found.speakers.filter((s) => !isRemoved(s.steamid)),
-    }
-  );
-}
-
-function findVoice({ demo_id, steamid }: VoiceRef): ComparedVoice | undefined {
+function findVoice({
+  demo_id,
+  steamid,
+}: VoiceRef): Omit<ComparedVoice, "recordings"> | undefined {
   const found = findDemo(demo_id);
   const speaker = found?.speakers.find((s) => s.steamid === steamid);
   if (!found || !speaker?.usable) return undefined;
-  return {
-    demo_id,
-    demo_name: found.demo.name,
-    ...speaker,
-    recordings:
-      stored.filter((d) =>
-        d.speakers.some((s) => s.steamid === steamid && s.usable),
-      ).length || 1,
-  };
+  return { demo_id, demo_name: found.demo.name, ...speaker };
 }
-
-const nameOf = (speaker: Pick<Speaker, "nickname">) => speaker.nickname ?? "";
 
 function compare({ a, b }: { a: VoiceRef; b: VoiceRef }): Response {
   const [voiceA, voiceB] = [findVoice(a), findVoice(b)];
   if (!voiceA || !voiceB) {
     return refuse(404, "One of these players is not in this demo any more.");
   }
-  const score = scoreOf(nameOf(voiceA), nameOf(voiceB));
+  const { recordingsA, recordingsB, pairScores, score, speechSec } =
+    compareRecordings(a, b);
   const answer: Comparison = {
-    a: voiceA,
-    b: voiceB,
+    a: { ...voiceA, recordings: recordingsA },
+    b: { ...voiceB, recordings: recordingsB },
     verdict: verdictOf(score),
     confidence: confidenceOf(score),
     position: positionOf(score),
     score,
     warnings: [
-      ...(voiceA.recordings === 1 || voiceB.recordings === 1
+      ...(recordingsA === 1 || recordingsB === 1
         ? (["single_recording"] as const)
         : []),
       ...(a.demo_id === b.demo_id ? (["same_match"] as const) : []),
       ...(a.steamid === b.steamid ? (["same_account"] as const) : []),
     ],
     details: {
-      pair_scores: [score],
+      pair_scores: pairScores,
       agreement: 1,
-      compared_speech_sec: Math.min(voiceA.speech_sec, voiceB.speech_sec),
+      compared_speech_sec: speechSec,
       ...limits,
       preprocessing: ["silence removed"],
     },
@@ -118,7 +93,10 @@ function closest(body: VoiceRef & { other_demo_id: number }): Response {
   const results = other.speakers
     .filter((s) => s.usable && s.steamid !== body.steamid)
     .map((s) => {
-      const score = scoreOf(nameOf(voice), nameOf(s));
+      const { score } = compareRecordings(body, {
+        demo_id: body.other_demo_id,
+        steamid: s.steamid,
+      });
       return {
         ...s,
         verdict: verdictOf(score),

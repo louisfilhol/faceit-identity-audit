@@ -5,8 +5,8 @@ import { Loading } from "@/components/Loading";
 import { Notice } from "@/components/Notice";
 import { PageHeading } from "@/components/PageHeading";
 import type { Comparison } from "@/api/types";
-import { ClipCredit } from "@/demo/ClipCredit";
 import { isDemoMode } from "@/demo/demoMode";
+import { SampleNote } from "@/demo/SampleNote";
 import { formatList, plural } from "@/lib/format";
 import { AddAnotherDemo } from "./AddAnotherDemo";
 import { ClipPlayer } from "./ClipPlayer";
@@ -83,7 +83,11 @@ export function ResultPage() {
           />
         </>
       ) : (
-        <Answer comparison={comparison.data} selection={selection} />
+        <Answer
+          comparison={comparison.data}
+          updating={comparison.isFetching}
+          selection={selection}
+        />
       )}
     </>
   );
@@ -91,9 +95,12 @@ export function ResultPage() {
 
 function Answer({
   comparison,
+  updating,
   selection,
 }: {
   comparison: Comparison;
+  /** A newer answer is on its way. */
+  updating: boolean;
   selection: Selection;
 }) {
   const { a, b, verdict, position } = comparison;
@@ -116,6 +123,7 @@ function Answer({
         {headline}
       </PageHeading>
       <p className="lead">{verdictSentence(comparison)}</p>
+      <p className="caution">{caution(comparison)}</p>
       <VoiceScale verdict={verdict} position={position} />
 
       <section>
@@ -126,18 +134,19 @@ function Answer({
             <ClipPlayer key={`2-${b.steamid}`} voice={b} side={2} />
           </div>
         ) : (
-          <p>There are no clips to play for these two players.</p>
+          <p>
+            {isDemoMode()
+              ? "These sample players have no recording."
+              : "There are no clips to play for these two players."}
+          </p>
         )}
-        {isDemoMode() ? <ClipCredit /> : null}
+        {isDemoMode() ? <SampleNote comparison={comparison} /> : null}
       </section>
 
       <section className="certainty">
         <h2>How sure is this?</h2>
         <p>{[basedOn(comparison), ...advice(comparison)].join(" ")}</p>
-        <p>
-          <strong>{caution(comparison)}</strong>
-        </p>
-        <AddAnotherDemo comparison={comparison} />
+        <AddAnotherDemo comparison={comparison} updating={updating} />
       </section>
 
       <ComparisonDetails comparison={comparison} />

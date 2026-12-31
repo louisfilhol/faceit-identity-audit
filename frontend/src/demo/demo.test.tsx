@@ -11,7 +11,9 @@ import {
   banned,
   beforeTheBan,
   otherVoice,
+  person,
   sameVoice,
+  type Person,
 } from "./story";
 import { positionOf, scoreOf, verdictOf } from "./voices";
 
@@ -72,7 +74,7 @@ describe("both journeys", () => {
     expect(
       await screen.findByRole(
         "heading",
-        { name: "1 possible new account" },
+        { name: "1 account to check" },
         { timeout: 4000 },
       ),
     ).toBeVisible();
@@ -85,8 +87,10 @@ describe("both journeys", () => {
 
 describe("the voices", () => {
   it("shows one real pair of each kind", () => {
-    const same = scoreOf(banned.nickname, sameVoice.nickname);
-    const different = scoreOf(otherVoice.nickname, banned.nickname);
+    const kestrel = { nickname: banned.nickname, demo_id: 1 };
+    const heardLater = ({ nickname }: Person) => ({ nickname, demo_id: 2 });
+    const same = scoreOf(kestrel, heardLater(sameVoice));
+    const different = scoreOf(heardLater(otherVoice), kestrel);
     expect([same, different]).toEqual([0.827, 0.142]);
     expect([verdictOf(same), verdictOf(different)]).toEqual([
       "same",
@@ -143,15 +147,50 @@ describe("the answers", () => {
     expect(answers.every(Boolean)).toBe(true);
   });
 
-  it("adds the sample demo to the list once it is analysed", async () => {
+  // The sample demo stays in the list from here on.
+  it("counts the sample demo in the answer once it is analysed", async () => {
     vi.useFakeTimers();
     const { job_id } = await voice.uploadDemo(new File([], "sample.dem"));
     expect((await voice.fetchIngestJob(job_id)).status).toBe("running");
+    const [kestrel, nightjar] = [
+      { demo_id: 1, steamid: banned.steamid },
+      { demo_id: 2, steamid: sameVoice.steamid },
+    ];
+    const before = await voice.compareVoices(kestrel, nightjar);
+    expect(before.details.pair_scores).toEqual([0.827]);
     vi.advanceTimersByTime(20_000);
     const job = await voice.fetchIngestJob(job_id);
     vi.useRealTimers();
     expect(job.status).toBe("completed");
     const demos = await voice.fetchDemos();
     expect(demos.map((d) => d.demo_id)).toContain(job.result?.demo_id);
+
+    const after = await voice.compareVoices(kestrel, nightjar);
+    expect(after.b.recordings).toBe(2);
+    expect(after.details.pair_scores).toHaveLength(2);
+    expect(after.score).not.toBe(before.score);
+  });
+
+  it("says which part of an answer is invented", async () => {
+    const result = (one: Person, two: Person, demo2: number) =>
+      `/result?demo1=1&player1=${one.steamid}&demo2=${demo2}&player2=${two.steamid}`;
+    const { unmount } = openApp(result(banned, otherVoice, 2));
+    expect(
+      await screen.findByText(/really compared these two voices/),
+    ).toBeVisible();
+    unmount();
+
+    const second = openApp(result(banned, sameVoice, 2));
+    expect(
+      await screen.findByText(/the demo you added is invented/),
+    ).toBeVisible();
+    second.unmount();
+
+    openApp(result(banned, person("paperkite"), 3));
+    expect(await screen.findByText(/This result is invented/)).toBeVisible();
+    expect(
+      screen.getByText("This sample player has no recording."),
+    ).toBeVisible();
+    expect(screen.queryByText(/really compared/)).toBeNull();
   });
 });

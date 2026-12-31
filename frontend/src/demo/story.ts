@@ -46,15 +46,7 @@ export function personBy(
   return [...people.values()].find((p) => p[key] === value);
 }
 
-const speaker = (nickname: string, speech_sec: number): Speaker => ({
-  steamid: person(nickname).steamid,
-  nickname,
-  speech_sec,
-  usable: speech_sec >= 5,
-  has_clip: clipOf(nickname) !== null,
-});
-
-interface StoredDemo {
+export interface StoredDemo {
   demo: Demo;
   speakers: Speaker[];
 }
@@ -63,42 +55,49 @@ function storedDemo(
   demo_id: number,
   name: string,
   addedDaysAgo: number,
-  speakers: Speaker[],
+  /** Nickname and seconds of speech, longest first. */
+  heard: [string, number][],
 ): StoredDemo {
   return {
     demo: {
       demo_id,
       name,
       created_at: daysAgo(addedDaysAgo),
-      speaker_count: speakers.length,
+      speaker_count: heard.length,
     },
-    speakers,
+    speakers: heard.map(([nickname, speech_sec]) => ({
+      steamid: person(nickname).steamid,
+      nickname,
+      speech_sec,
+      usable: speech_sec >= 5,
+      has_clip: clipOf({ nickname, demo_id }) !== null,
+    })),
   };
 }
 
 export const beforeTheBan = storedDemo(1, "mirage_vs_lynx.dem", 9, [
-  speaker("kestrel", 95),
-  speaker("corvid", 52),
-  speaker("osprey", 47),
-  speaker("tanager", 31),
-  speaker("wren", 3),
+  ["kestrel", 95],
+  ["corvid", 52],
+  ["osprey", 47],
+  ["tanager", 31],
+  ["wren", 3],
 ]);
 
 export const afterTheBan = storedDemo(2, "inferno_vs_orbit.dem", 2, [
-  speaker("nightjar", 71),
-  speaker("mothwing", 58),
-  speaker("lapwing", 44),
-  speaker("corvid", 26),
-  speaker("siskin", 4),
+  ["nightjar", 71],
+  ["mothwing", 58],
+  ["lapwing", 44],
+  ["corvid", 26],
+  ["siskin", 4],
 ]);
 
 /** Only in the list once a visitor has added it. */
 export const sampleDemo = storedDemo(3, "nuke_vs_halo.dem", 0, [
-  speaker("nightjar", 64),
-  speaker("paperkite", 49),
-  speaker("fieldfare", 38),
-  speaker("tanager", 33),
-  speaker("dunlin", 2),
+  ["nightjar", 64],
+  ["paperkite", 49],
+  ["fieldfare", 38],
+  ["tanager", 33],
+  ["dunlin", 2],
 ]);
 
 export const banned = person("kestrel");

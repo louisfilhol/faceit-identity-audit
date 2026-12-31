@@ -4,6 +4,7 @@ import { personBy } from "./story";
 import { clipOf } from "./voices";
 
 /** The clip of an invented player, a file of the site itself. */
-export function demoClipUrl({ steamid }: VoiceRef): string | null {
-  return clipOf(personBy("steamid", steamid)?.nickname ?? "");
+export function demoClipUrl({ demo_id, steamid }: VoiceRef): string | null {
+  const nickname = personBy("steamid", steamid)?.nickname;
+  return nickname ? clipOf({ nickname, demo_id }) : null;
 }

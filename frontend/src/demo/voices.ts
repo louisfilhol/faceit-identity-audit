@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Voices of the invented players.
  *
- * The clips come from LibriSpeech, and the scores between them were measured
- * by the application itself (clips/clips.json). Players without a clip have
- * an invented score.
+ * Four recordings have a clip from LibriSpeech, and the scores between them
+ * were measured by the application itself (clips/clips.json). Every other
+ * score is invented, and the page says so (SampleNote.tsx).
  */
 
 import type { Confidence, Verdict } from "@/api/types";
@@ -12,13 +12,6 @@ import speakerA1 from "./clips/speaker-a-1.mp3";
 import speakerA2 from "./clips/speaker-a-2.mp3";
 import speakerB from "./clips/speaker-b.mp3";
 import speakerC from "./clips/speaker-c.mp3";
-
-const CLIP_URLS: Record<string, string> = {
-  "speaker-a-1.mp3": speakerA1,
-  "speaker-a-2.mp3": speakerA2,
-  "speaker-b.mp3": speakerB,
-  "speaker-c.mp3": speakerC,
-};
 
 /** Limits of the application for one demo per player. Verdicts and positions
  * of the whole demo follow from these four numbers, as they do on the server
@@ -30,33 +23,58 @@ const LIMITS = {
   scaleEnd: 0.9,
 };
 
-/** The nickname names the voice: the same clip is the same recording. */
-const CLIP_OF: Record<string, string> = {
-  kestrel: "speaker-a-1.mp3",
-  nightjar: "speaker-a-2.mp3",
-  mothwing: "speaker-b.mp3",
-  osprey: "speaker-c.mp3",
+/** One player heard in one demo. */
+export interface Heard {
+  nickname: string;
+  demo_id: number;
+}
+
+/** Recordings with a clip, by nickname and demo. */
+const CLIPS: Record<string, { file: string; url: string }> = {
+  "kestrel 1": { file: "speaker-a-1.mp3", url: speakerA1 },
+  "nightjar 2": { file: "speaker-a-2.mp3", url: speakerA2 },
+  "mothwing 2": { file: "speaker-b.mp3", url: speakerB },
+  "osprey 1": { file: "speaker-c.mp3", url: speakerC },
 };
 
+export const playersWithClip = Object.keys(CLIPS).map(
+  (key) => key.split(" ")[0] ?? "",
+);
+
 const INVENTED_SCORES: Record<string, number> = {
+  "kestrel nightjar": 0.79,
   "kestrel paperkite": 0.33,
   "fieldfare osprey": 0.18,
 };
-const OTHER_SCORE = 0.12;
+const INVENTED_SAME_PLAYER = 0.8;
+const INVENTED_OTHERS = 0.12;
 
-export function clipOf(nickname: string): string | null {
-  return CLIP_URLS[CLIP_OF[nickname] ?? ""] ?? null;
+const clipFor = ({ nickname, demo_id }: Heard) =>
+  CLIPS[`${nickname} ${demo_id}`];
+
+export function clipOf(heard: Heard): string | null {
+  return clipFor(heard)?.url ?? null;
 }
 
-export function scoreOf(a: string, b: string): number {
-  if (a === b) return clipData.typical.same_speaker_median;
-  const measured = clipData.pairs.find(
-    (pair) =>
-      (pair.a === CLIP_OF[a] && pair.b === CLIP_OF[b]) ||
-      (pair.a === CLIP_OF[b] && pair.b === CLIP_OF[a]),
-  );
+/** The score the application gave to two clips, if both exist. */
+function measuredScore(a: Heard, b: Heard): number | undefined {
+  const files = [clipFor(a)?.file, clipFor(b)?.file];
+  return clipData.pairs.find(
+    (pair) => files.includes(pair.a) && files.includes(pair.b),
+  )?.score;
+}
+
+export function isMeasured(a: Heard, b: Heard): boolean {
+  return measuredScore(a, b) !== undefined;
+}
+
+export function scoreOf(a: Heard, b: Heard): number {
+  const names = [a.nickname, b.nickname].sort().join(" ");
   return (
-    measured?.score ?? INVENTED_SCORES[[a, b].sort().join(" ")] ?? OTHER_SCORE
+    measuredScore(a, b) ??
+    (a.nickname === b.nickname
+      ? INVENTED_SAME_PLAYER
+      : (INVENTED_SCORES[names] ?? INVENTED_OTHERS))
   );
 }
 
