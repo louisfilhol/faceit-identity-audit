@@ -32,6 +32,7 @@ class Speaker:
     nickname: str | None  # in that demo
     speech_sec: float
     usable: bool  # enough speech for a voiceprint
+    has_clip: bool  # a short recording can be played
 
 
 @dataclass

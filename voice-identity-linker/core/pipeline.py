@@ -18,7 +18,7 @@ from pathlib import Path
 
 import config
 
-from core import embedder, extractor, storage, store
+from core import audio, embedder, extractor, storage, store
 from core.models import ExtractionResult
 
 log = logging.getLogger(__name__)
@@ -368,8 +368,13 @@ def _ingest_demo(
 
         try:
             embedded = embedder.embed_file_detailed(clip.path)
+            playable = audio.encode_clip(embedded.excerpt)
             demo_id, stored = store.add_clip(
-                clip.steamid, embedded, nickname=clip.nickname, **demo
+                clip.steamid,
+                embedded,
+                nickname=clip.nickname,
+                playable=playable,
+                **demo,
             )
             if not stored:  # by another ingest of this demo, in the meantime
                 finish(already_stored_stat)

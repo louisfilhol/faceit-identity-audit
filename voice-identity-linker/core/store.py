@@ -68,12 +68,15 @@ CREATE TABLE IF NOT EXISTS embeddings (
     FOREIGN KEY (steamid) REFERENCES players(steamid)
 );
 -- Everyone who talked in a demo, including those with too little speech for a
--- voiceprint. The nickname is the one they had in that demo.
+-- voiceprint. The nickname is the one they had in that demo. The clip is a short
+-- MP3: kept here and not in a file, it is stored and deleted in the same
+-- transaction as the rest.
 CREATE TABLE IF NOT EXISTS demo_speakers (
     demo_id    INTEGER NOT NULL,
     steamid    TEXT NOT NULL,
     nickname   TEXT,
     speech_sec REAL NOT NULL,
+    clip       BLOB,
     PRIMARY KEY (demo_id, steamid),
     FOREIGN KEY (demo_id) REFERENCES demos(id),
     FOREIGN KEY (steamid) REFERENCES players(steamid)
@@ -423,7 +426,7 @@ def opted_out_players() -> list[tuple[str, str]]:
 # --- Speakers of a demo -----------------------------------------------------
 
 _SPEAKER_COLUMNS = (
-    "demo_id, steamid, nickname, speech_sec, "
+    "demo_id, steamid, nickname, speech_sec, clip IS NOT NULL AS has_clip, "
     "EXISTS (SELECT 1 FROM embeddings e WHERE e.demo_id = demo_speakers.demo_id "
     "AND e.steamid = demo_speakers.steamid) AS usable"
 )
@@ -457,7 +460,18 @@ def _row_to_speaker(row: sqlite3.Row) -> Speaker:
         nickname=row["nickname"],
         speech_sec=row["speech_sec"],
         usable=bool(row["usable"]),
+        has_clip=bool(row["has_clip"]),
     )
+
+
+def get_clip(demo_id: int, steamid: str) -> bytes | None:
+    """Return the playable MP3 of a player in a demo, if there is one."""
+    with _connection() as c:
+        row = c.execute(
+            "SELECT clip FROM demo_speakers WHERE demo_id = ? AND steamid = ?",
+            (demo_id, steamid),
+        ).fetchone()
+    return row["clip"] if row else None
 
 
 def add_short_speakers(
@@ -536,8 +550,11 @@ def add_clip(
     fingerprint: str | None = None,
     name: str | None = None,
     nickname: str | None = None,
+    playable: bytes | None = None,
 ) -> tuple[int, bool]:
     """Store every window of one embedded clip, or none of them.
+
+    `playable` is the short MP3 that the user can listen to.
 
     Embedding is slow, so the demo or the player may have been deleted since the
     ingest registered them: another ingest of the same demo failed, or the player
@@ -554,8 +571,8 @@ def add_clip(
             return demo_id, False
         c.execute(
             "INSERT OR REPLACE INTO demo_speakers "
-            "(demo_id, steamid, nickname, speech_sec) VALUES (?, ?, ?, ?)",
-            (demo_id, steamid, nickname, embedded.speech_seconds),
+            "(demo_id, steamid, nickname, speech_sec, clip) VALUES (?, ?, ?, ?, ?)",
+            (demo_id, steamid, nickname, embedded.speech_seconds, playable),
         )
         for vector, chunk_sec in zip(
             embedded.chunk_vectors, embedded.chunk_seconds, strict=True

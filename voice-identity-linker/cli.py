@@ -25,7 +25,7 @@ from pathlib import Path
 
 import config
 import typer
-from core import embedder, extractor, linking, storage, store
+from core import audio, embedder, extractor, linking, storage, store
 from core.pipeline import EmbeddingFailedError, demo_fingerprint, ingest_demo
 from core.pipeline import embedder_ok as pipeline_embedder_ok
 from rich.console import Console
@@ -201,6 +201,7 @@ def scan(
                 fingerprint=demo_fingerprint(demo),
                 name=demo.name,
                 nickname=clip.nickname,
+                playable=audio.encode_clip(embedded.excerpt),
             )
             distribution = linking.is_same_person(ref, steamid, threshold=threshold)
 

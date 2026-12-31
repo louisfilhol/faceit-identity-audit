@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 import config
@@ -173,6 +174,29 @@ class OptOutIngestTest(PipelineTestCase):
 
         store.opt_out(OTHER)
         self.assertEqual(store.speakers_in_demo(1), [])
+
+    def test_opt_out_deletes_the_playable_clip(self):
+        audio = {PLAYER: b"voice of the player", OTHER: b"voice of the other"}
+
+        def embed(path):
+            steamid = PLAYER if PLAYER in path else OTHER
+            return replace(embedding_output(), excerpt=audio[steamid])
+
+        self.embed = embed
+        with patch.object(pipeline.audio, "encode_clip", lambda excerpt: excerpt):
+            self.ingest()
+            self.assertEqual(store.get_clip(1, PLAYER), audio[PLAYER])
+            self.assertIn(audio[PLAYER], config.DB_PATH.read_bytes())
+
+            store.opt_out(PLAYER)
+            self.ingest()
+
+        self.assertIsNone(store.get_clip(1, PLAYER))
+        self.assertEqual(store.get_clip(1, OTHER), audio[OTHER])
+        # Nothing is left on the disk either, in the database or next to it.
+        for file in self.data.rglob("*"):
+            if file.is_file():
+                self.assertNotIn(audio[PLAYER], file.read_bytes(), file)
 
     def test_opting_out_while_being_embedded_stores_nothing(self):
         def embed(path):

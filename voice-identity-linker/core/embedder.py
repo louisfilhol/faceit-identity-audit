@@ -47,6 +47,7 @@ class EmbeddingOutput:
     speech_ratio: float
     preprocessing: str
     segment_count: int
+    excerpt: np.ndarray | None = None  # the clearest seconds of speech, 16 kHz
 
 
 def _load():
@@ -129,6 +130,7 @@ def embed_file_detailed(
         speech_ratio=prepared.speech_ratio,
         preprocessing=prepared.preprocessing,
         segment_count=prepared.segment_count,
+        excerpt=audio.clearest_excerpt(prepared.wav, prepared.sample_rate),
     )
 
 
