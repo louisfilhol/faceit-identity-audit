@@ -14,6 +14,8 @@ import queue
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
@@ -335,14 +337,15 @@ async def ingest(request: Request, file: UploadFile = File(...)):
     with _ingest_lock:
         _prune_jobs_locked()
         if deduplicated:
+            # A finished job is not reused: a player may have opted out or back
+            # in since. Ingesting again skips the voices already stored.
             for existing_id, existing in _ingest_jobs.items():
                 if existing.get("demo_path") == str(dest) and existing["status"] in {
                     "queued",
                     "running",
-                    "completed",
                 }:
                     return JSONResponse(
-                        status_code=202 if existing["status"] != "completed" else 200,
+                        status_code=202,
                         content={
                             "job_id": existing_id,
                             "status": existing["status"],
@@ -407,12 +410,53 @@ def players():
             {
                 "steamid": p.steamid,
                 "nickname": p.nickname,
-                "consent": p.consent,
                 "clip_count": len(embs),
                 "audio_sec": sum(e.audio_sec for e in embs),
             }
         )
     return out
+
+
+# --- opt-out ----------------------------------------------------------------
+
+
+@contextmanager
+def _opted_out_as_403(ns: dict) -> Iterator[None]:
+    try:
+        yield
+    except ns["store"].OptedOutError as e:
+        raise HTTPException(
+            403, f"{e}: no voiceprint is stored and none can be compared"
+        ) from e
+
+
+@router.get("/opt-outs")
+def opt_outs():
+    ns = _load()
+    return [
+        {"steamid": steamid, "opted_out_at": since}
+        for steamid, since in ns["store"].opted_out_players()
+    ]
+
+
+@router.put("/opt-outs/{steamid}")
+def opt_out(steamid: str):
+    """Delete a player's voiceprints and data, and skip them in later ingests."""
+    ns = _load()
+    try:
+        deleted = ns["store"].opt_out(steamid)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"steamid": steamid, "deleted_voiceprints": deleted}
+
+
+@router.delete("/opt-outs/{steamid}")
+def opt_in(steamid: str):
+    """Remove a player from the exclusion list. Deleted data is not restored."""
+    ns = _load()
+    if not ns["store"].opt_in(steamid):
+        raise HTTPException(404, f"{steamid} is not on the exclusion list")
+    return {"steamid": steamid}
 
 
 # --- linking ----------------------------------------------------------------
@@ -421,9 +465,10 @@ def players():
 @router.post("/verify")
 def verify(req: VerifyReq):
     ns = _load()
-    res = ns["linking"].is_same_person(
-        req.steamid_a, req.steamid_b, threshold=req.threshold
-    )
+    with _opted_out_as_403(ns):
+        res = ns["linking"].is_same_person(
+            req.steamid_a, req.steamid_b, threshold=req.threshold
+        )
     if res is None:
         raise HTTPException(404, "one or both players have no embedding")
     pa = ns["store"].get_player(req.steamid_a)
@@ -441,17 +486,19 @@ def verify(req: VerifyReq):
 @router.post("/match")
 def match(req: MatchReq):
     ns = _load()
-    results = ns["linking"].find_matches_for_player(
-        req.steamid, k=req.k, threshold=req.threshold
-    )
+    with _opted_out_as_403(ns):
+        results = ns["linking"].find_matches_for_player(
+            req.steamid, k=req.k, threshold=req.threshold
+        )
     threshold = (
         ns["config"].DEFAULT_THRESHOLD if req.threshold is None else req.threshold
     )
     matches = []
     for result in results:
-        evidence = ns["linking"].is_same_person(
-            req.steamid, result.steamid, threshold=threshold
-        )
+        with _opted_out_as_403(ns):
+            evidence = ns["linking"].is_same_person(
+                req.steamid, result.steamid, threshold=threshold
+            )
         matches.append(
             {
                 "steamid": result.steamid,
@@ -459,7 +506,6 @@ def match(req: MatchReq):
                 "score": result.score,
                 "clip_count": result.clip_count,
                 "audio_sec": result.audio_sec,
-                "consent": result.consent,
                 "verdict": evidence.verdict if evidence else "inconclusive",
                 "median_score": evidence.score if evidence else None,
                 "agreement": evidence.agreement if evidence else None,

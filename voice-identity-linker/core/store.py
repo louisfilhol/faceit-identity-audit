@@ -14,6 +14,7 @@ another process (the CLI next to the web server) can change the file at any time
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -24,6 +25,7 @@ from pathlib import Path
 import config
 import numpy as np
 
+from core import storage
 from core.embedder import EmbeddingOutput
 from core.models import Demo, Embedding, Player
 
@@ -47,7 +49,6 @@ CREATE TABLE IF NOT EXISTS demos (
 CREATE TABLE IF NOT EXISTS players (
     steamid   TEXT PRIMARY KEY,
     nickname  TEXT,
-    consent   INTEGER NOT NULL DEFAULT 0,
     notes     TEXT,
     first_seen TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -65,16 +66,17 @@ CREATE TABLE IF NOT EXISTS embeddings (
     FOREIGN KEY (demo_id) REFERENCES demos(id),
     FOREIGN KEY (steamid) REFERENCES players(steamid)
 );
-CREATE TABLE IF NOT EXISTS consent_log (
-    steamid    TEXT NOT NULL,
-    granted_at TEXT NOT NULL DEFAULT (datetime('now')),
-    basis      TEXT,
-    note       TEXT
+CREATE TABLE IF NOT EXISTS opted_out (
+    steamid    TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_emb_steamid ON embeddings(steamid);
 CREATE INDEX IF NOT EXISTS idx_emb_demo ON embeddings(demo_id);
 """
 
+# Databases from older releases also have a players.consent column and a
+# consent_log table. Nothing reads them: consent = 0 was only the default value
+# and does not mean that the player opted out.
 _EMBEDDING_MIGRATIONS = {
     "preprocessing": "TEXT NOT NULL DEFAULT 'none'",
     "raw_audio_sec": "REAL NOT NULL DEFAULT 0",
@@ -100,7 +102,16 @@ def _open() -> sqlite3.Connection:
         str(config.DB_PATH), timeout=BUSY_TIMEOUT_SEC, isolation_level=None
     )
     c.row_factory = sqlite3.Row
+    # Overwrite deleted rows with zeros instead of leaving them in free pages.
+    c.execute("PRAGMA secure_delete = ON")
     return c
+
+
+class OptedOutError(Exception):
+    """The operation involves a player who asked not to be processed."""
+
+    def __init__(self, steamid: str) -> None:
+        super().__init__(f"{steamid} has opted out of voice analysis")
 
 
 def _ensure_schema() -> None:
@@ -231,50 +242,18 @@ def update_demo_path(demo_id: int, source: str, path: str) -> None:
 
 
 def upsert_player(
-    steamid: str,
-    nickname: str | None = None,
-    consent: bool | None = None,
-    notes: str | None = None,
+    steamid: str, nickname: str | None = None, notes: str | None = None
 ) -> None:
+    """Create or update a player, keeping existing fields that are not given."""
     with _transaction() as c:
-        # Preserve existing fields when not provided.
-        existing = c.execute(
-            "SELECT nickname, consent, notes FROM players WHERE steamid = ?",
-            (steamid,),
-        ).fetchone()
-        if existing:
-            nick = nickname if nickname is not None else existing["nickname"]
-            cons = int(consent) if consent is not None else existing["consent"]
-            nt = notes if notes is not None else existing["notes"]
-            c.execute(
-                "UPDATE players SET nickname=?, consent=?, notes=? WHERE steamid=?",
-                (nick, cons, nt, steamid),
-            )
-        else:
-            c.execute(
-                "INSERT INTO players (steamid, nickname, consent, notes) "
-                "VALUES (?, ?, ?, ?)",
-                (
-                    steamid,
-                    nickname,
-                    int(consent) if consent is not None else 0,
-                    notes,
-                ),
-            )
-
-
-def set_consent(steamid: str, granted: bool, basis: str = "", note: str = "") -> None:
-    with _transaction() as c:
+        _refuse_opted_out(c, steamid)
         c.execute(
-            "INSERT INTO players (steamid, consent) VALUES (?, ?) "
-            "ON CONFLICT (steamid) DO UPDATE SET consent = excluded.consent",
-            (steamid, int(granted)),
+            "INSERT INTO players (steamid, nickname, notes) VALUES (?, ?, ?) "
+            "ON CONFLICT (steamid) DO UPDATE SET "
+            "nickname = COALESCE(excluded.nickname, nickname), "
+            "notes = COALESCE(excluded.notes, notes)",
+            (steamid, nickname, notes),
         )
-        if granted:
-            c.execute(
-                "INSERT INTO consent_log (steamid, basis, note) VALUES (?, ?, ?)",
-                (steamid, basis, note),
-            )
 
 
 def get_player(steamid: str) -> Player | None:
@@ -287,7 +266,6 @@ def get_player(steamid: str) -> Player | None:
     return Player(
         steamid=row["steamid"],
         nickname=row["nickname"],
-        consent=bool(row["consent"]),
         notes=row["notes"],
     )
 
@@ -299,11 +277,66 @@ def all_players() -> list[Player]:
         Player(
             steamid=r["steamid"],
             nickname=r["nickname"],
-            consent=bool(r["consent"]),
             notes=r["notes"],
         )
         for r in rows
     ]
+
+
+# --- Opt-out ----------------------------------------------------------------
+
+
+def _refuse_opted_out(c: sqlite3.Connection, steamid: str) -> None:
+    if c.execute("SELECT 1 FROM opted_out WHERE steamid = ?", (steamid,)).fetchone():
+        raise OptedOutError(steamid)
+
+
+def require_not_opted_out(*steamids: str) -> None:
+    """Raise OptedOutError if one of these players has opted out."""
+    with _connection() as c:
+        for steamid in steamids:
+            _refuse_opted_out(c, steamid)
+
+
+def opt_out(steamid: str) -> int:
+    """Delete everything stored about a player and refuse them from now on.
+
+    Works for a player who was never seen. Returns how many voiceprints were
+    deleted. What remains is the SteamID on the exclusion list and its date.
+    """
+    if not re.fullmatch(r"7656[0-9]{13}", steamid):
+        raise ValueError(f"{steamid!r} is not a SteamID64 (17 digits, 7656...)")
+    with _transaction() as c:
+        c.execute("INSERT OR IGNORE INTO opted_out (steamid) VALUES (?)", (steamid,))
+        deleted = c.execute(
+            "DELETE FROM embeddings WHERE steamid = ?", (steamid,)
+        ).rowcount
+        c.execute("DELETE FROM players WHERE steamid = ?", (steamid,))
+        if c.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'consent_log'"
+        ).fetchone():
+            c.execute("DELETE FROM consent_log WHERE steamid = ?", (steamid,))
+    # After the commit, so an ingest that is just finishing sees the opt-out or
+    # has already moved its WAVs here.
+    storage.delete_player_wavs(config.WAV_DIR, steamid)
+    return deleted
+
+
+def opt_in(steamid: str) -> bool:
+    """Remove a player from the exclusion list. Deleted data is not restored."""
+    with _transaction() as c:
+        return bool(
+            c.execute("DELETE FROM opted_out WHERE steamid = ?", (steamid,)).rowcount
+        )
+
+
+def opted_out_players() -> list[tuple[str, str]]:
+    """Return (steamid, UTC date) for everyone on the exclusion list."""
+    with _connection() as c:
+        rows = c.execute(
+            "SELECT steamid, created_at FROM opted_out ORDER BY created_at, steamid"
+        ).fetchall()
+    return [(row["steamid"], row["created_at"]) for row in rows]
 
 
 # --- Embeddings -------------------------------------------------------------
@@ -341,12 +374,14 @@ def _insert_embedding(
 def add_embedding(steamid: str, demo_id: int, vector: np.ndarray, **metadata) -> int:
     """Store one embedding; `metadata` is the optional columns of the row."""
     with _transaction() as c:
+        _refuse_opted_out(c, steamid)
         return _insert_embedding(c, steamid, demo_id, vector, **metadata)
 
 
 def add_clip(steamid: str, demo_id: int, embedded: EmbeddingOutput) -> None:
     """Store every window of one embedded clip, or none of them."""
     with _transaction() as c:
+        _refuse_opted_out(c, steamid)
         for vector, chunk_sec in zip(
             embedded.chunk_vectors, embedded.chunk_seconds, strict=True
         ):

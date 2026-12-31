@@ -119,6 +119,10 @@ def _keep_configured_artifacts(source: Path, working: Path, wav_dir: Path) -> No
             log.warning("not keeping %s: it already exists", destination)
         else:
             shutil.move(generated, destination)
+    # After the move: a player who opts out during this ingest is caught either
+    # here or by the deletion in store.opt_out.
+    for steamid, _ in store.opted_out_players():
+        storage.delete_player_wavs(config.WAV_DIR, steamid)
 
 
 def ingest_demo(
@@ -196,7 +200,8 @@ def _ingest_demo(
     `only_steamids` if given (the others are extracted to WAV but not embedded,
     which is the fast path for "check this one SteamID against a known voice").
     Short clips are skipped with a logged reason. Players are upserted with
-    their observed nickname.
+    their observed nickname, except those who opted out: nothing about them is
+    embedded or stored.
     """
     demo_path = Path(demo_path).resolve()
     demo_id = store.add_demo(
@@ -302,10 +307,20 @@ def _ingest_demo(
                 }
             )
             continue
-        store.upsert_player(
-            steamid=clip.steamid,
-            nickname=clip.nickname,
-        )
+        opted_out_stat = {
+            "steamid": clip.steamid,
+            "nickname": clip.nickname,
+            "status": "skipped_opted_out",
+            "audio_sec": clip.duration_sec,
+        }
+        try:
+            store.upsert_player(
+                steamid=clip.steamid,
+                nickname=clip.nickname,
+            )
+        except store.OptedOutError:
+            finish(opted_out_stat)
+            continue
         # Skip embedding if this player already has a voiceprint from this demo.
         if skip_existing:
             existing = [
@@ -363,6 +378,8 @@ def _ingest_demo(
                     "clip_count": len(embedded.chunk_vectors),
                 }
             )
+        except store.OptedOutError:  # opted out while being embedded
+            finish(opted_out_stat)
         except embedder.NotEnoughSpeechError as e:
             finish(
                 {

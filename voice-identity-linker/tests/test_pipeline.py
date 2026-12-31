@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
+import config
 from core import pipeline, store
 from core.embedder import NotEnoughSpeechError
 
@@ -58,6 +60,63 @@ class IngestOutcomeTest(PipelineTestCase):
         self.assertEqual(self.ingest(), {"player": "embedded"})
         self.embed_with(OSError("model not found"))
         self.assertEqual(self.ingest(), {"player": "skipped"})
+
+
+PLAYER = "76561198000000001"
+OTHER = "76561198000000002"
+
+
+class OptOutIngestTest(PipelineTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.demo = self.root / "match.dem"
+        self.demo.write_bytes(b"demo")
+        self.voices = {PLAYER: 10.0, OTHER: 10.0}
+
+    def ingest(self) -> dict[str, str]:
+        _, _, stats = pipeline.ingest_demo(self.demo)
+        return {stat["steamid"]: stat["status"] for stat in stats}
+
+    def test_opted_out_player_is_skipped_until_they_opt_in(self):
+        embedded = []
+        self.embed = lambda path: embedded.append(path) or embedding_output()
+        store.opt_out(PLAYER)
+
+        self.assertEqual(
+            self.ingest(), {PLAYER: "skipped_opted_out", OTHER: "embedded"}
+        )
+        self.assertEqual(len(embedded), 1)
+        self.assertIsNone(store.get_player(PLAYER))
+        self.assertEqual(store.embeddings_for(PLAYER), [])
+
+        store.opt_in(PLAYER)
+        self.assertEqual(self.ingest(), {PLAYER: "embedded", OTHER: "skipped"})
+
+    def test_opting_out_while_being_embedded_stores_nothing(self):
+        def embed(path):
+            if PLAYER in path:
+                store.opt_out(PLAYER)
+            return embedding_output()
+
+        self.embed = embed
+
+        self.assertEqual(
+            self.ingest(), {PLAYER: "skipped_opted_out", OTHER: "embedded"}
+        )
+        self.assertIsNone(store.get_player(PLAYER))
+        self.assertEqual(store.embeddings_for(PLAYER), [])
+
+    def test_kept_wavs_never_include_opted_out_players(self):
+        def kept() -> list[str]:
+            return sorted(path.name for path in config.WAV_DIR.glob("*/*.wav"))
+
+        with patch.object(config, "DELETE_WAV_AFTER_EMBEDDING", False):
+            store.opt_out(PLAYER)
+            self.ingest()
+        self.assertEqual(kept(), [f"match_nick_{OTHER}.wav"])
+
+        store.opt_out(OTHER)
+        self.assertEqual(kept(), [])
 
 
 if __name__ == "__main__":

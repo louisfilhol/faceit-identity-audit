@@ -108,3 +108,9 @@ def _process_exists(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def delete_player_wavs(parent: str | Path, steamid: str) -> None:
+    """Delete the retained voice recordings of one player."""
+    for wav in Path(parent).glob(f"*/*_{steamid}.wav"):
+        wav.unlink(missing_ok=True)
