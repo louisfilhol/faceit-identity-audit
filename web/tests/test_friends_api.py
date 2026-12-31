@@ -63,6 +63,7 @@ def faceit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeFaceit:
     monkeypatch.setattr(router, "CONFIG_PATH", tmp_path / "config.json")
     monkeypatch.setattr(fm, "CONFIG_PATH", tmp_path / "config.json")
     monkeypatch.setattr(fm, "DB_PATH", tmp_path / "faceit.db")
+    monkeypatch.setattr(fm, "PER_ACCOUNT_DELAY_S", 0)
     monkeypatch.setattr(fm.log, "handlers", [])
     monkeypatch.setattr(fm.urllib.request, "urlopen", no_network)
     monkeypatch.setattr(router, "_scheduler_runtime", dict(router._scheduler_runtime))
