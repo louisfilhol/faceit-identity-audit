@@ -1,9 +1,9 @@
 # CS2 Voice Identity Linker
 
-> **Biometric-data warning:** Voice embeddings can identify people. Use only
-> with consent or another valid legal basis, follow FACEIT's Terms of Service,
-> keep demos/voiceprints private, and treat every score as fallible supporting
-> evidence—not proof or grounds for public accusation.
+> **Responsible use:** Voiceprints can identify people, and by default this tool
+> stores one for every player in a demo you ingest, without asking them. Keep
+> demos and voiceprints private. A score is not proof: never use it to harass or
+> publicly accuse someone. You are responsible for the laws that apply to you.
 
 This optional component extracts per-player voice audio from Counter-Strike 2
 demos, creates speaker embeddings, and compares score distributions across
@@ -27,7 +27,7 @@ they produce more windows.
 There is no bundled validation dataset and no universal threshold claim. The
 files in `eval/pairs/` are empty templates by design: real voices, player names,
 and local paths must never be committed. `DEFAULT_THRESHOLD=0.5` is only a
-starting point; tune it on consented, speaker-disjoint development data and
+starting point; tune it on labelled, speaker-disjoint development data and
 report final performance on held-out speakers.
 
 ## Requirements and installation
@@ -79,22 +79,58 @@ Run commands from this directory with the root interpreter:
 ../.venv/bin/python cli.py cluster <demo_id>
 ../.venv/bin/python cli.py players
 
-# Record consent before cross-account search
-../.venv/bin/python cli.py consent <steamid> --grant
+# Exclude a player, list the excluded players, or lift an exclusion
+../.venv/bin/python cli.py opt-out <steamid>
+../.venv/bin/python cli.py opt-outs
+../.venv/bin/python cli.py opt-in <steamid>
 ```
 
-Players without recorded consent are always excluded from cross-account search
-results; no setting overrides this. The check covers search results only: ingest
-stores voiceprints without checking consent, and pair verification and demo
-clustering do not check it either.
+`ingest` exits with an error when voices were found but none could be embedded,
+for example because the model is missing. A demo where everyone was skipped is a
+normal result.
+
+## Who is processed, and how to opt someone out
+
+Every player in an ingested demo is processed by default: each voice that is long
+enough is embedded, stored, and usable in `verify`, `match`, and `cluster`.
+Players are not asked or notified. Voiceprints stay in the local database; the
+tool does not upload them anywhere.
+
+When a player asks to be left out, run `opt-out` with their SteamID64. It works
+even if the player was never seen, and in one transaction it:
+
+- deletes their voiceprints, their player record, and any entry in the
+  `consent_log` table of an older database;
+- adds their SteamID and the date to the exclusion list. That is the only record
+  kept.
+
+WAVs of that player kept with `DELETE_WAV_AFTER_EMBEDDING=0` are deleted too.
+Later ingests report the player as `skipped_opted_out`: nothing about them is
+embedded or stored, and their temporary WAV is always removed. `verify`, `match`,
+and `scan` refuse an excluded SteamID with an explicit message.
+
+`opt-in` only removes the SteamID from the list. Nothing is restored; ingest a
+demo again to create new voiceprints.
+
+What an opt-out does not reach:
+
+- demo files, which still contain the voices of everyone who played. Delete them
+  from `data/demos/` or wherever you keep them;
+- backups and copies of the database, and files you exported from it, such as
+  `generate-pairs` manifests;
+- job results in the memory of a running web server, which list the SteamIDs and
+  nicknames of a demo for up to `INGEST_JOB_RETENTION_HOURS`.
+
+The web API offers the same operations: `GET /api/voice/opt-outs`, and `PUT` or
+`DELETE /api/voice/opt-outs/{steamid}`. The dashboard has no screen for them yet.
 
 ## Web UI
 
 Start the root web app with `./run.sh` and use the Voice Identity Linker tab.
 Uploads are streamed, content-addressed, deduplicated, and processed in a
 background job. The default 1 GiB upload limit and 5 GiB free-space floor can be
-adjusted in `.env.example`. Successful compressed ingests remove the generated
-raw demo and reproducible WAVs; failed jobs clean partial artifacts.
+adjusted in `.env`. Uploading a demo again starts a new job that skips the
+voices already stored.
 
 ## Local data and retention
 
@@ -103,10 +139,19 @@ Everything below `data/` is private runtime state and ignored:
 ```text
 data/
 ├── demos/            retained input demos
-├── wav/              transient extracted audio
+├── wav/              audio extracted during an ingest
 ├── models/           local model files
-└── voiceprints.db    embeddings, player metadata, and consent log
+└── voiceprints.db    embeddings, player metadata, and exclusion list
 ```
+
+Each ingest works in its own `data/wav/.ingest-*` directory, which is removed
+when it ends. If the process is killed, the next ingest or web server start
+removes it. By default only the original demo file remains; set
+`DELETE_WAV_AFTER_EMBEDDING=0` or `RETAIN_COMPRESSED_DEMO_ONLY=0` to keep the
+extracted WAVs or the decompressed demo.
+
+Earlier versions of `scan` left the WAVs of every player of the demo in
+`data/wav/<demo name>/`. Delete those directories if you do not need them.
 
 Do not copy this directory into an issue, test fixture, release archive, or Git
 commit. Delete data when the purpose and retention period end. Voice embeddings
@@ -143,8 +188,8 @@ scores on an authorized local pair set.
 | `core/extractor.py` | Verified `csgove` wrapper and filename parsing |
 | `core/audio.py` | Decode, mono/16 kHz conversion, and optional VAD |
 | `core/embedder.py` | Lazy CPU ECAPA loading and bounded windows |
-| `core/store.py` | SQLite schema, migrations, transactions, and consent log |
-| `core/linking.py` | Evidence aggregation, matching, clustering, and consent gate |
+| `core/store.py` | SQLite schema, migrations, transactions, and opt-out |
+| `core/linking.py` | Evidence aggregation, matching, and clustering |
 | `core/pipeline.py` | Extraction/embedding/storage orchestration and cleanup |
 | `eval/` | Reviewable manifests and local threshold analysis |
 
@@ -152,8 +197,10 @@ scores on an authorized local pair set.
 
 - **Model unavailable/offline error:** run once with `HF_HUB_OFFLINE=0` or use
   `PREDOWNLOAD_MODEL=1 ./setup.sh` at the repository root.
-- **No matches:** only players with recorded consent can appear. Record consent
-  only if they gave it, and confirm embeddings exist with `players`.
+- **No matches:** confirm with `players` that this player and at least one other
+  have embeddings.
+- **No player was embedded:** the ingest result gives a status per player, such as
+  `skipped_short` or `skipped_opted_out`.
 - **`csgove` fails:** confirm Linux x86_64, re-run root setup, and check that the
   downloaded binary and neighboring shared libraries exist in `bin/`.
 - **Audio decode fails:** install `ffmpeg` and ensure the demo actually contains
