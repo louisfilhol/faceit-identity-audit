@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as friends from "@/api/friends";
 import * as voice from "@/api/voice";
 import { fetchHealth } from "@/api/health";
@@ -12,12 +12,18 @@ const CHARLIE = "76561197960000003";
 
 afterEach(() => {
   window.history.replaceState(null, "", "/");
+  vi.unstubAllEnvs();
 });
 
 describe("demo mode activation", () => {
   it("is off by default and never activates on its own", () => {
     expect(isDemoMode()).toBe(false);
     expect(demoInitialComparison()).toBeNull();
+  });
+
+  it("is always on in a build made with VITE_DEMO_ONLY=1", () => {
+    vi.stubEnv("VITE_DEMO_ONLY", "1");
+    expect(isDemoMode()).toBe(true);
   });
 
   it("activates only with an explicit ?demo=1 parameter", () => {

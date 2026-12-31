@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Read-only demo mode for showcasing the UI without any private data.
  *
- * Activation is explicit and visible: the URL must contain `?demo=1`
- * (e.g. http://127.0.0.1:8000/?demo=1#/overview) and a banner is shown.
- * It never activates on its own, and demo requests never reach a server —
- * the client answers them from these fixtures or fails locally.
+ * Activation is explicit and visible: either the URL contains `?demo=1`
+ * (e.g. http://127.0.0.1:8000/?demo=1#/overview), or the bundle was built with
+ * `VITE_DEMO_ONLY=1` for static hosting. A banner is always shown, and demo
+ * requests never reach a server — the client answers them from these fixtures
+ * or fails locally.
  */
 
 import type { VerifyEvidence } from "@/api/types";
 import * as fx from "./fixtures";
 
 export function isDemoMode(): boolean {
+  if (import.meta.env.VITE_DEMO_ONLY === "1") return true;
   try {
     return new URLSearchParams(window.location.search).get("demo") === "1";
   } catch {
