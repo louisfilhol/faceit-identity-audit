@@ -61,7 +61,7 @@ class OneRecordingEachTest(CompareTestCase):
         self.assertLess(result.position, 0.4)
 
     def test_a_score_between_the_limits_is_unclear(self):
-        limits = decision_limits.limits_for(speech_sec=60.0, recordings=1)
+        limits = decision_limits.limits_for(speech_sec=60.0)
         middle = (limits.different_below + limits.same_from) / 2
 
         result = compare.compare_players(
@@ -97,7 +97,7 @@ class OneRecordingEachTest(CompareTestCase):
 
 
 class SeveralRecordingsTest(CompareTestCase):
-    def test_agreeing_recordings_give_high_confidence(self):
+    def test_agreeing_recordings_give_a_verdict_without_warnings(self):
         a = self.record("one.dem", ALICE, 1.0)
         self.record("two.dem", ALICE, 0.95)
         b = self.record("three.dem", BOB, 1.0)
@@ -105,7 +105,7 @@ class SeveralRecordingsTest(CompareTestCase):
 
         result = compare.compare_players(a, b)
 
-        self.assertEqual((result.verdict, result.confidence), ("same", "high"))
+        self.assertEqual((result.verdict, result.confidence), ("same", "medium"))
         self.assertEqual(result.warnings, [])
         self.assertEqual((result.recordings_a, result.recordings_b), (2, 2))
         self.assertEqual(len(result.pair_scores), 4)
@@ -183,9 +183,19 @@ class DecisionLimitsTest(unittest.TestCase):
     def test_the_table_is_consistent(self):
         for row in decision_limits.TABLE:
             self.assertLess(row.different_below, row.same_from)
-            if row.min_recordings == 1:
-                self.assertIn(row.confidence, ("low", "medium"))
-        self.assertIsNotNone(decision_limits.limits_for(speech_sec=0.0, recordings=1))
+            self.assertIn(row.confidence, ("low", "medium"))
+        shortest_first = sorted(decision_limits.TABLE, key=lambda r: r.min_speech_sec)
+        self.assertEqual(list(reversed(decision_limits.TABLE)), shortest_first)
+
+    def test_under_three_seconds_there_is_never_an_answer(self):
+        limits = decision_limits.limits_for(speech_sec=2.9)
+        for score in (-1.0, 0.0, 1.0):
+            self.assertEqual(limits.verdict(score), "unclear")
+
+    def test_noisy_strangers_are_not_called_the_same(self):
+        # Two different men reached 0.541 in the study, on 30 s of noisy speech.
+        self.assertEqual(decision_limits.limits_for(28.0).verdict(0.50), "unclear")
+        self.assertEqual(decision_limits.limits_for(30.0).verdict(0.541), "unclear")
 
     def test_position_always_agrees_with_the_verdict(self):
         for row in decision_limits.TABLE:

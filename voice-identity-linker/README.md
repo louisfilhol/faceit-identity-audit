@@ -22,17 +22,18 @@ provides a Typer CLI.
 `POST /api/voice/compare`, even with one recording of each player:
 
 - the verdict is `same`, `different`, or `unclear`;
-- the confidence is `low`, `medium`, or `high`. It is never `high` with a single
-  recording on either side, and it is `low` when there is little speech, when
-  recordings disagree, or when only some of them had silence removed;
+- the confidence is `low` or `medium`. It is `low` when there is little speech,
+  when recordings disagree, or when only some of them had silence removed.
+  Nothing measured so far supports a high confidence;
 - every stored demo of both players is used. Each pair of demos has one vote,
   however long the recordings are, and the score is the median of the votes. Two
   recordings of the same account are only compared with each other.
 
 The score of a pair is the cosine between the mean voiceprints of the two
 recordings. The limits that turn it into a verdict depend on the seconds of
-speech and the number of demos. They are all in `core/decision_limits.py`. The
-current values are provisional: they have not been measured on game voice chat.
+speech, and are all in `core/decision_limits.py`. They were
+[measured on public speech](eval/RESULTS.md) made to sound like voice chat, not
+on real CS2 voices. Under 3 seconds of speech, the answer is always `unclear`.
 
 | Endpoint, under `/api/voice` | Purpose |
 |---|---|

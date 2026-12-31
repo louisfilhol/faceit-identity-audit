@@ -3,9 +3,9 @@
 
 This file is the only place that decides it. To change the limits, edit TABLE.
 
-PROVISIONAL VALUES: they start from the usual same/different cutoff of the ECAPA
-model (a cosine of about 0.25) and leave an unclear zone above it. They have not
-been measured on game voice chat yet.
+The values were measured on public speech made to sound like voice chat, see
+eval/RESULTS.md. They aim for at most 1% wrong "same" and 5% wrong "different",
+whatever the audio quality. They were not checked on real CS2 voices.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ class Limits:
     """One row of the table: it applies from this much evidence upwards."""
 
     min_speech_sec: float  # speech in the shorter of two compared recordings
-    min_recordings: int  # demos of the player who has fewer
     different_below: float  # a lower score means "different"
     same_from: float  # this score or a higher one means "same"
     confidence: str  # of a "same" or "different" verdict
@@ -32,16 +31,20 @@ class Limits:
 
 
 # Below this, the user is warned that there is little speech.
-SHORT_SPEECH_SEC = 15.0
+SHORT_SPEECH_SEC = 10.0
 
-# The first row that fits is used, so the most demanding one comes first. Less
-# speech makes scores less stable, hence the wider unclear zone. A row for one
-# recording can never have a "high" confidence.
+# The first row that fits is used, so the most demanding one comes first. "Same"
+# starts higher with more speech because everyone's scores rise with it, those of
+# different people too when both recordings are noisy.
+#
+# Only comparisons of one recording with one recording were measured. They are
+# used for several recordings too, and nothing supports a "high" confidence yet.
 TABLE = (
-    Limits(30.0, 2, different_below=0.28, same_from=0.38, confidence="high"),
-    Limits(SHORT_SPEECH_SEC, 1, 0.25, 0.40, confidence="medium"),
-    Limits(5.0, 1, 0.20, 0.45, confidence="low"),
-    Limits(0.0, 1, 0.15, 0.50, confidence="low"),
+    Limits(30.0, different_below=0.35, same_from=0.59, confidence="medium"),
+    Limits(SHORT_SPEECH_SEC, different_below=0.32, same_from=0.51, confidence="medium"),
+    Limits(3.0, different_below=0.18, same_from=0.44, confidence="low"),
+    # Too short to be measured: no score is low or high enough for an answer.
+    Limits(0.0, different_below=-1.0, same_from=1.01, confidence="low"),
 )
 
 # With several demos, each pair of demos votes. Fewer votes than this on the
@@ -53,10 +56,6 @@ SCALE_LOWEST_SCORE = -0.10
 SCALE_HIGHEST_SCORE = 0.90
 
 
-def limits_for(speech_sec: float, recordings: int) -> Limits:
-    """Return the limits for this amount of evidence."""
-    return next(
-        row
-        for row in TABLE
-        if speech_sec >= row.min_speech_sec and recordings >= row.min_recordings
-    )
+def limits_for(speech_sec: float) -> Limits:
+    """Return the limits for this many seconds of speech."""
+    return next(row for row in TABLE if speech_sec >= row.min_speech_sec)

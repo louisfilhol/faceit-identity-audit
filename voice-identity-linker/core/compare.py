@@ -83,7 +83,7 @@ def compare_players(a: SpeakerRef, b: SpeakerRef) -> Comparison:
         np.median([min(ra.speech_sec, rb.speech_sec) for ra, rb in pairs])
     )
     fewest_recordings = min(len(recordings_a), len(recordings_b))
-    limits = decision_limits.limits_for(speech_sec, fewest_recordings)
+    limits = decision_limits.limits_for(speech_sec)
     preprocessing = sorted({p for pair in pairs for r in pair for p in r.preprocessing})
 
     verdict = limits.verdict(score)
@@ -154,10 +154,10 @@ def scale_position(score: float, limits: Limits, verdict: str) -> float:
     position = np.interp(
         score,
         [
-            decision_limits.SCALE_LOWEST_SCORE,
+            min(decision_limits.SCALE_LOWEST_SCORE, limits.different_below),
             limits.different_below,
             limits.same_from,
-            decision_limits.SCALE_HIGHEST_SCORE,
+            max(decision_limits.SCALE_HIGHEST_SCORE, limits.same_from),
         ],
         [0.0, 0.4, 0.6, 1.0],
     )
