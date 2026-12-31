@@ -43,7 +43,7 @@ for _d in (VOICE_DIR, FRIENDS_DIR):
         sys.path.insert(0, str(_d))
 
 from web import __version__  # noqa: E402
-from web.routers import friends, voice  # noqa: E402
+from web.routers import ban_cases, friends, voice  # noqa: E402
 from web.security import (  # noqa: E402
     EXTRA_HOSTS_VARIABLE,
     LocalRequestsOnlyMiddleware,
@@ -97,6 +97,7 @@ else:
 
 
 app.include_router(friends.router, prefix="/api/friends")
+app.include_router(ban_cases.router, prefix="/api/friends")
 app.include_router(voice.router, prefix="/api/voice")
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -24,6 +25,7 @@ CONFIG_PATH = FRIENDS_DIR / "config.json"
 DEFAULT_INTERVAL_MINUTES = 5
 MAX_INTERVAL_MINUTES = 24 * 60
 
+import ban_cases as bc  # noqa: E402
 import faceit_friends as fm  # noqa: E402
 import friends_overlap as fo  # noqa: E402
 
@@ -56,6 +58,30 @@ def _write_config(cfg: dict) -> None:
     CONFIG_PATH.write_text(
         json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+
+
+def _configured_accounts(cfg: dict) -> list[dict]:
+    """Accounts of config.json. Those of the example are not the user's."""
+    return cfg.get("accounts") or [] if CONFIG_PATH.exists() else []
+
+
+def _watched_in_cases(case_id: int | None = None) -> list[dict]:
+    """Accounts watched in one ban case, or in all of them."""
+    if not fm.DB_PATH.exists():
+        return []
+    conn = fm.db_connect()
+    try:
+        return bc.watched_accounts(conn, case_id)
+    finally:
+        conn.close()
+
+
+def _covered_accounts(cfg: dict) -> int:
+    """How many different accounts an automatic check reads."""
+    configured = _configured_accounts(cfg)
+    guids = {account.get("guid") for account in configured}
+    extra = [a for a in _watched_in_cases() if a["guid"] not in guids]
+    return len(configured) + len(extra)
 
 
 def _scheduler_settings(raw: object, *, strict: bool = False) -> dict:
@@ -105,7 +131,7 @@ def _scheduler_snapshot(cfg: dict | None = None) -> dict:
     return {
         **settings,
         "configured": CONFIG_PATH.exists(),
-        "accounts": len(cfg.get("accounts", [])) if CONFIG_PATH.exists() else 0,
+        "accounts": _covered_accounts(cfg),
         "active": bool(task and not task.done()),
         **runtime,
     }
@@ -188,11 +214,16 @@ class SchedulerReq(BaseModel):
 
 @router.put("/scheduler")
 def update_scheduler(req: SchedulerReq):
-    if not CONFIG_PATH.exists():
+    if CONFIG_PATH.exists():
+        cfg = _read_config()
+    elif _watched_in_cases():
+        cfg = {"accounts": [], "discord_webhook": "", "discord_ping": ""}
+    else:
         raise HTTPException(
-            400, "save a friends configuration before enabling the scheduler"
+            400,
+            "There is nothing to check yet. Create a ban case or save the accounts "
+            "to watch first.",
         )
-    cfg = _read_config()
     cfg["scheduler"] = {
         "enabled": req.enabled,
         "interval_minutes": req.interval_minutes,
@@ -252,43 +283,105 @@ def status():
     }
 
 
+def _check_account(
+    conn: sqlite3.Connection,
+    account: dict,
+    webhook: str,
+    ping: str,
+    force_alerts: bool = False,
+) -> dict:
+    label = account.get("label") or account.get("faceit") or account["guid"]
+    try:
+        added, removed = fm.process_account(
+            conn, account, webhook, ping, alert_on_seed=force_alerts
+        )
+        return {"label": label, "ok": True, "added": added, "removed": removed}
+    except Exception as e:  # noqa: BLE001
+        return {"label": label, "ok": False, "error": str(e)}
+
+
 def _perform_check(force_alerts: bool = False) -> dict:
-    """Run one full scan of every configured account."""
+    """Check every configured account and every account watched in a case.
+
+    An account in both places is checked once, as a configured account. Those
+    only watched in cases get no alert for each friend change: Discord hears
+    about them when they reveal a suspect.
+    """
     cfg = _read_config()
-    # Without config.json, cfg is the example: its account is not the user's.
-    if not CONFIG_PATH.exists() or not cfg.get("accounts"):
+    configured = _configured_accounts(cfg)
+    watched = _watched_in_cases()
+    if not configured and not watched:
         raise fm.ConfigError("no accounts configured yet, add one and save first")
     webhook = fm.configured_webhook(cfg)
     ping = cfg.get("discord_ping", "").strip()
 
     conn = fm.db_connect()
     results = []
+    done: set[str] = set()
     try:
-        for account in cfg.get("accounts", []):
-            label = account.get("label") or account.get("faceit") or account.get("guid")
+        for account in configured:
             # hand-edited configs may still hold a nickname/URL instead of a GUID
             guid, _payload, err = fm.account_guid(account)
             if err:
+                label = (
+                    account.get("label") or account.get("faceit") or account.get("guid")
+                )
                 results.append({"label": label, "ok": False, "error": err})
                 continue
+            if guid in done:
+                continue
+            if done:
+                time.sleep(fm.PER_ACCOUNT_DELAY_S)
+            done.add(guid)
             account = {**account, "guid": guid}
-            try:
-                added, removed = fm.process_account(
-                    conn, account, webhook, ping, alert_on_seed=force_alerts
-                )
-                results.append(
-                    {"label": label, "ok": True, "added": added, "removed": removed}
-                )
-            except Exception as e:  # noqa: BLE001
-                results.append({"label": label, "ok": False, "error": str(e)})
+            results.append(_check_account(conn, account, webhook, ping, force_alerts))
+        for account in watched:
+            if account["guid"] in done:
+                continue
+            if done:
+                time.sleep(fm.PER_ACCOUNT_DELAY_S)
+            done.add(account["guid"])
+            results.append(_check_account(conn, account, "", ""))
+        for case_id in bc.case_ids(conn):
+            bc.finish_check(conn, case_id, webhook, ping)
     finally:
         conn.close()
     return {"results": results}
 
 
+def run_case_check(case_id: int) -> None:
+    """Check only the accounts watched in one case (blocking)."""
+    if not _check_lock.acquire(blocking=False):
+        raise HTTPException(
+            409, "A check is already running. Try again in a few minutes."
+        )
+    try:
+        cfg = _read_config()
+        webhook = fm.configured_webhook(cfg)
+        ping = cfg.get("discord_ping", "").strip()
+        configured = {a.get("guid"): a for a in _configured_accounts(cfg)}
+        conn = fm.db_connect()
+        try:
+            for i, account in enumerate(bc.watched_accounts(conn, case_id)):
+                if i:
+                    time.sleep(fm.PER_ACCOUNT_DELAY_S)
+                if account["guid"] in configured:
+                    # This check consumes the change, so it must also send the
+                    # alert the user configured for this account.
+                    account = configured[account["guid"]]
+                    _check_account(conn, account, webhook, ping)
+                else:
+                    _check_account(conn, account, "", "")
+            bc.finish_check(conn, case_id, webhook, ping)
+        finally:
+            conn.close()
+    finally:
+        _check_lock.release()
+
+
 @router.post("/check")
 def run_check(force_alerts: bool = False):
-    """Run one full scan of every configured account (blocking)."""
+    """Check every configured or watched account now (blocking)."""
     if not _check_lock.acquire(blocking=False):
         raise HTTPException(409, "a friends check is already running")
     try:
@@ -350,15 +443,20 @@ async def _scheduler_worker() -> None:
         try:
             cfg = _read_config()
             settings = _scheduler_settings(cfg.get("scheduler"))
-            has_accounts = CONFIG_PATH.exists() and bool(cfg.get("accounts"))
+            has_accounts = _covered_accounts(cfg) > 0
         except Exception as e:  # noqa: BLE001
             _set_runtime(last_error=f"Could not read scheduler config: {e}")
             await _wait_for_scheduler_event(60)
             continue
 
-        if not settings["enabled"] or not has_accounts:
+        if not settings["enabled"]:
             _set_runtime(next_run=None)
             await _wait_for_scheduler_event(None)
+            continue
+        if not has_accounts:
+            # Creating a case does not wake the scheduler, so look again later.
+            _set_runtime(next_run=None)
+            await _wait_for_scheduler_event(settings["interval_minutes"] * 60)
             continue
 
         # Run once at application startup, then wait for the configured interval.
@@ -391,11 +489,10 @@ async def stop_scheduler() -> None:
     global _scheduler_event, _scheduler_loop, _scheduler_task
     with _scheduler_lock:
         task = _scheduler_task
-        event = _scheduler_event
     if not task:
         return
-    if event:
-        event.set()
+    # Do not set the event first: on Python 3.11, asyncio.wait_for ignores a
+    # cancellation that arrives together with its result, and this would hang.
     task.cancel()
     try:
         await task
@@ -471,11 +568,12 @@ def snapshots(account_id: str | None = None):
 
 
 def _account_labels() -> dict[str, str]:
+    watched = {account["guid"]: account["label"] for account in _watched_in_cases()}
     try:
         cfg = _read_config()
     except (OSError, json.JSONDecodeError):
-        return {}
-    return {
+        return watched
+    return watched | {
         account["guid"]: account.get("label")
         or account.get("faceit")
         or account["guid"]

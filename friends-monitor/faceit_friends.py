@@ -25,6 +25,9 @@ API (verified, no auth required):
     unknown nickname -> 404 err_nf0. Note the plural "nicknames" — the
     singular /nickname/{x} path from older docs is dead.
 
+    GET https://www.faceit.com/api/users/v1/users/{user_id}
+    The same user payload, by GUID.
+
 Usage:
     python faceit_friends.py            # check all accounts, one-shot
     python faceit_friends.py --once     # same, explicit
@@ -60,6 +63,7 @@ WEBHOOK_PLACEHOLDER = "PASTE_YOUR_WEBHOOK_HERE"  # as in config.example.json
 
 API_BASE = "https://www.faceit.com/api/friends/v1/users"
 NICKNAME_API = "https://www.faceit.com/api/users/v1/nicknames"
+USER_API = "https://www.faceit.com/api/users/v1/users"
 PAGE_LIMIT = 100  # API rejects >100
 MAX_PAGES = 50  # safety cap (5000 friends)
 PER_ACCOUNT_DELAY_S = 1.0  # be nice to the endpoint
@@ -106,6 +110,15 @@ class ApiError(Exception):
         super().__init__(f"HTTP {status}: {body[:200]}")
         self.status = status
         self.body = body
+
+
+def explain_error(error: ApiError) -> str:
+    """Say what went wrong on FACEIT's side, for someone who is not technical."""
+    if error.status == 404:
+        return "FACEIT has no public friend list for this account."
+    if error.status == 0:
+        return "FACEIT could not be reached. Try again in a few minutes."
+    return "FACEIT did not return the complete friend list. Try again in a few minutes."
 
 
 def _http_get_json(url: str) -> dict:
@@ -247,6 +260,39 @@ def resolve_payload(nickname: str) -> dict:
     return payload
 
 
+def lookup_payload(raw: str) -> dict:
+    """Return the FACEIT user payload for a nickname, profile URL or GUID.
+
+    Unlike resolve_payload, this accepts accounts that are not active: a banned
+    player must still be found.
+    """
+    parsed = parse_player_input(raw)
+    if not parsed:
+        raise ApiError(400, "empty input")
+    kind, value = parsed
+    base = USER_API if kind == "guid" else NICKNAME_API
+    data = _http_get_json(f"{base}/{urllib.parse.quote(value, safe='')}")
+    payload = data.get("payload")
+    if not isinstance(payload, dict) or not payload.get("id"):
+        raise ApiError(404, "no such player")
+    return payload
+
+
+def player_profile(payload: dict) -> dict:
+    """Keep the useful fields of a user payload. Missing values stay None."""
+    cs2 = (payload.get("games") or {}).get("cs2") or {}
+    steam = (payload.get("platforms") or {}).get("steam") or {}
+    steamid = cs2.get("game_id") or steam.get("id64")
+    return {
+        "guid": payload["id"],
+        "nickname": payload.get("nickname") or None,
+        "avatar": payload.get("avatar") or None,
+        "country": payload.get("country") or None,
+        "steamid": str(steamid) if steamid else None,
+        "created_at": payload.get("created_at") or payload.get("activated_at") or None,
+    }
+
+
 def account_guid(account: dict) -> tuple[str | None, dict | None, str | None]:
     """Resolve a config account entry to (guid, payload, error).
 
@@ -351,6 +397,46 @@ def db_connect() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS account_state (
             account_id  TEXT PRIMARY KEY,
             seeded_at   TEXT NOT NULL
+        );
+        -- Result of the latest check. last_checked is the last success.
+        CREATE TABLE IF NOT EXISTS account_check (
+            account_id   TEXT PRIMARY KEY,
+            last_checked TEXT,
+            error        TEXT
+        );
+        -- Ban cases, see ban_cases.py.
+        CREATE TABLE IF NOT EXISTS ban_case (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            banned_id    TEXT NOT NULL,
+            since        TEXT NOT NULL,   -- day of the ban, YYYY-MM-DD
+            last_checked TEXT
+        );
+        CREATE TABLE IF NOT EXISTS case_watched (
+            case_id     INTEGER NOT NULL,
+            account_id  TEXT NOT NULL,
+            PRIMARY KEY (case_id, account_id)
+        );
+        CREATE TABLE IF NOT EXISTS case_old_friend (
+            case_id     INTEGER NOT NULL,
+            friend_id   TEXT NOT NULL,
+            PRIMARY KEY (case_id, friend_id)
+        );
+        CREATE TABLE IF NOT EXISTS case_suspect (
+            case_id          INTEGER NOT NULL,
+            friend_id        TEXT NOT NULL,
+            dismissed        INTEGER NOT NULL DEFAULT 0,
+            alerted_strength INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (case_id, friend_id)
+        );
+        -- Public profiles already looked up. looked_up_at is NULL when only the
+        -- nickname is known, from a friend list.
+        CREATE TABLE IF NOT EXISTS player (
+            guid         TEXT PRIMARY KEY,
+            nickname     TEXT,
+            avatar       TEXT,
+            steamid      TEXT,
+            created_at   TEXT,
+            looked_up_at TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_event_ts ON event(ts);
         """
@@ -483,6 +569,19 @@ def mark_seeded(conn: sqlite3.Connection, account_id: str) -> str:
     return seeded_at
 
 
+def record_check(
+    conn: sqlite3.Connection, account_id: str, error: str | None = None
+) -> None:
+    """Remember when an account was last read, or why it could not be."""
+    conn.execute(
+        "INSERT INTO account_check (account_id, last_checked, error) VALUES (?, ?, ?) "
+        "ON CONFLICT(account_id) DO UPDATE SET "
+        "last_checked = COALESCE(excluded.last_checked, account_check.last_checked), "
+        "error = excluded.error",
+        (account_id, None if error else _now_iso(), error),
+    )
+
+
 def record_event(
     conn: sqlite3.Connection,
     account_id: str,
@@ -539,6 +638,8 @@ def process_account(
         current_list = fetch_all_friends(guid)
     except ApiError as e:
         log.error("[%s] fetch failed: %s", label, e)
+        with conn:
+            record_check(conn, guid, explain_error(e))
         alert(f"⚠️ **{label}** fetch failed: {e}")
         raise
 
@@ -554,6 +655,7 @@ def process_account(
         # still seeded and the next real addition will be detected correctly.
         is_seed = get_seeded_at(conn, guid) is None
         replace_snapshot(conn, guid, current_list)
+        record_check(conn, guid)
         if is_seed:
             # Seed rows establish the baseline; they are not add/remove events.
             mark_seeded(conn, guid)
