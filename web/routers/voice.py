@@ -11,21 +11,57 @@ import copy
 import hashlib
 import logging
 import queue
+import re
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
-
-router = APIRouter()
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile
 
 log = logging.getLogger(__name__)
+
+NOT_INSTALLED = (  # said here too, for when the voice modules cannot be imported
+    "The app isn't fully installed. Run ./setup.sh again, then restart the app."
+)
+UNEXPECTED_ERROR = (
+    "Something went wrong in the app. Try again. If it still fails, restart the app."
+)
+
+
+class PlainErrorRoute(APIRoute):
+    """Describe an invalid request in one sentence, like every other error."""
+
+    def get_route_handler(self) -> Callable:
+        handle = super().get_route_handler()
+
+        async def handle_with_plain_errors(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except RequestValidationError as e:
+                fields = {".".join(map(str, item["loc"][1:])) for item in e.errors()}
+                raise HTTPException(
+                    422, f"Missing or invalid value: {', '.join(sorted(fields))}."
+                ) from e
+            except HTTPException:
+                raise
+            except Exception as e:
+                log.exception("%s %s failed", request.method, request.url.path)
+                raise HTTPException(500, UNEXPECTED_ERROR) from e
+
+        return handle_with_plain_errors
+
+
+router = APIRouter(route_class=PlainErrorRoute)
 
 _state = {"loaded": False, "error": None, "ns": None}
 
@@ -42,8 +78,10 @@ _JOB_RETENTION_HOURS = 24.0
 def _job_snapshot(job_id: str) -> dict | None:
     with _ingest_lock:
         _prune_jobs_locked()
-        job = _ingest_jobs.get(job_id)
-        return copy.deepcopy(job) if job else None
+        job = copy.deepcopy(_ingest_jobs.get(job_id))
+    if job:
+        del job["demo_path"]  # internal
+    return job
 
 
 def _set_job_progress(job_id: str, event: dict) -> None:
@@ -94,6 +132,7 @@ def _run_ingest_job(job_id: str, demo_path: Path) -> None:
         demo_id, _result, stats = ns["ingest_demo"](
             demo_path,
             web_upload=True,
+            name=job["filename"],
             progress_fn=lambda event: _set_job_progress(job_id, event),
         )
         with _ingest_lock:
@@ -107,24 +146,21 @@ def _run_ingest_job(job_id: str, demo_path: Path) -> None:
                     "phase": "completed",
                     "current": job["progress"]["total"],
                     "percent": 100,
-                    "message": "Ingest complete",
+                    "message": "Analysis complete",
                 }
             )
             _prune_jobs_locked()
     except Exception as e:  # noqa: BLE001
         log.exception("ingest job %s failed", job_id)
+        explained = ns is not None and isinstance(e, ns["setup_check"].UserError)
+        message = str(e) if explained else UNEXPECTED_ERROR
         with _ingest_lock:
             job = _ingest_jobs.get(job_id)
             if job is not None:
                 job["status"] = "failed"
                 job["finished"] = time.time()
-                job["error"] = str(e)
-                job["progress"].update(
-                    {
-                        "phase": "failed",
-                        "message": f"Ingest failed: {e}",
-                    }
-                )
+                job["error"] = message
+                job["progress"].update({"phase": "failed", "message": message})
                 owns_upload = job.get("owns_upload", False)
                 _prune_jobs_locked()
             else:
@@ -166,23 +202,33 @@ def is_available() -> bool:
     return True
 
 
+def problem() -> str | None:
+    """Say why voice analysis cannot work on this machine, or None if it can."""
+    try:
+        return _load()["setup_check"].voice_problem()
+    except HTTPException as e:
+        return e.detail
+
+
 def _load():
     if _state["ns"] is not None:
         return _state["ns"]
     if _state["error"]:
-        raise HTTPException(500, f"voice module unavailable: {_state['error']}")
+        raise HTTPException(500, NOT_INSTALLED)
     try:
         import config  # noqa: F401
-        from core import linking, storage, store  # noqa: F401
+        from core import compare, linking, setup_check, storage, store  # noqa: F401
         from core.pipeline import ingest_demo  # noqa: F401
     except Exception as e:  # noqa: BLE001
         _state["error"] = str(e)
         log.exception("failed to load voice module")
-        raise HTTPException(500, f"voice module unavailable: {e}")
+        raise HTTPException(500, NOT_INSTALLED)
     _state["loaded"] = True
     _state["ns"] = {
         "config": config,
+        "compare": compare,
         "linking": linking,
+        "setup_check": setup_check,
         "store": store,
         "storage": storage,
         "ingest_demo": ingest_demo,
@@ -191,6 +237,23 @@ def _load():
 
 
 # --- request models ---------------------------------------------------------
+
+DemoId = Annotated[int, Field(ge=1, le=2**63 - 1)]  # what an SQLite id can hold
+SteamId = Annotated[str, Field(pattern=r"^7656[0-9]{13}$")]
+
+
+class SpeakerChoice(BaseModel):
+    demo_id: DemoId
+    steamid: SteamId
+
+
+class CompareReq(BaseModel):
+    a: SpeakerChoice
+    b: SpeakerChoice
+
+
+class ClosestReq(SpeakerChoice):
+    other_demo_id: DemoId
 
 
 class VerifyReq(BaseModel):
@@ -248,7 +311,14 @@ def _capacity_error(ns, incoming_bytes: int = 0) -> None:
             incoming_bytes,
         )
     except ns["storage"].InsufficientStorageError as e:
-        raise HTTPException(507, f"insufficient storage: {e}") from e
+        raise HTTPException(507, str(e)) from e
+
+
+def _too_large(limit: int) -> HTTPException:
+    size = f"{limit / 1024**3:.1f}".removesuffix(".0")
+    return HTTPException(
+        413, f"This file is too large: the limit is {size} GB. Choose a smaller demo."
+    )
 
 
 async def _save_upload(
@@ -266,15 +336,14 @@ async def _save_upload(
             while chunk := await file.read(1 << 20):
                 written += len(chunk)
                 if written > ns["config"].MAX_UPLOAD_BYTES:
-                    raise HTTPException(
-                        413,
-                        f"upload exceeds {ns['config'].MAX_UPLOAD_BYTES} byte limit",
-                    )
+                    raise _too_large(ns["config"].MAX_UPLOAD_BYTES)
                 _capacity_error(ns, len(chunk))
                 handle.write(chunk)
                 digest.update(chunk)
         if written == 0:
-            raise HTTPException(400, "uploaded demo is empty")
+            raise HTTPException(
+                400, "This file is empty. Download the demo again, then retry."
+            )
         destination, deduplicated = ns["storage"].commit_content_addressed_upload(
             temporary,
             ns["config"].DEMOS_DIR,
@@ -287,52 +356,48 @@ async def _save_upload(
         raise
 
 
-@router.post("/ingest")
-async def ingest(request: Request, file: UploadFile = File(...)):
-    ns = _load()
-    name = Path(file.filename or "").name
-    name_lower = name.lower()
-    # FACEIT serves demos compressed (.dem.zst / .dem.gz); ensure_dem
-    # decompresses them during ingest.
-    if not (
-        name_lower.endswith(".dem")
-        or name_lower.endswith(".dem.zst")
-        or name_lower.endswith(".dem.gz")
-    ):
-        raise HTTPException(400, "expected a .dem, .dem.zst or .dem.gz file")
+def _refuse_before_upload(request: Request, ns: dict) -> None:
+    """Refuse what is known to fail, without waiting for the whole file."""
+    setup_problem = problem()
+    if setup_problem:
+        log.error("ingest refused, missing: %s", ns["setup_check"].missing_parts())
+        raise HTTPException(503, setup_problem)
     ns["config"].ensure_dirs()
+    _cleanup_stale_upload_parts(ns["config"])
+    # Multipart framing is not part of the file. Leave a small allowance; the
+    # exact file limit is always enforced while streaming.
+    declared_size = request.headers.get("content-length", "")
+    request_bytes = int(declared_size) if declared_size.isdecimal() else 0
+    if request_bytes > ns["config"].MAX_UPLOAD_BYTES + (2 << 20):
+        raise _too_large(ns["config"].MAX_UPLOAD_BYTES)
+    _capacity_error(ns, min(request_bytes, ns["config"].MAX_UPLOAD_BYTES))
+
+
+@router.post("/ingest")
+async def ingest(request: Request):
+    """Accept a demo (form field "file") and analyse it in the background."""
+    ns = _load()
     global _MAX_JOB_HISTORY, _JOB_RETENTION_HOURS
     _MAX_JOB_HISTORY = ns["config"].INGEST_JOB_HISTORY_LIMIT
     _JOB_RETENTION_HOURS = ns["config"].INGEST_JOB_RETENTION_HOURS
-    _cleanup_stale_upload_parts(ns["config"])
-
-    declared_size = request.headers.get("content-length")
-    if declared_size:
-        try:
-            request_bytes = int(declared_size)
-        except ValueError:
-            raise HTTPException(400, "invalid Content-Length header")
-        # Multipart framing is not part of the file. Leave a small allowance;
-        # the exact file limit is always enforced while streaming below.
-        if request_bytes > ns["config"].MAX_UPLOAD_BYTES + (2 << 20):
-            raise HTTPException(
-                413,
-                f"upload exceeds {ns['config'].MAX_UPLOAD_BYTES} byte limit",
-            )
-        _capacity_error(ns, min(request_bytes, ns["config"].MAX_UPLOAD_BYTES))
-    else:
-        _capacity_error(ns)
-
+    # The form is read here and not declared as a parameter: FastAPI would
+    # receive the whole file before running the first line of this function.
+    _refuse_before_upload(request, ns)
     job_id = uuid.uuid4().hex
-    try:
-        dest, upload_bytes, deduplicated = await _save_upload(
-            file,
-            name,
-            job_id,
-            ns,
-        )
-    finally:
-        await file.close()
+    async with request.form() as form:
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            raise HTTPException(422, "No file was received. Choose a demo to upload.")
+        name = Path(file.filename or "").name
+        # FACEIT serves demos compressed (.dem.zst / .dem.gz); ensure_dem
+        # decompresses them during ingest.
+        if not name.lower().endswith((".dem", ".dem.zst", ".dem.gz")):
+            raise HTTPException(
+                400,
+                "This file type is not supported. Choose a CS2 demo: its name ends "
+                "with .dem, .dem.gz or .dem.zst.",
+            )
+        dest, upload_bytes, deduplicated = await _save_upload(file, name, job_id, ns)
 
     with _ingest_lock:
         _prune_jobs_locked()
@@ -373,7 +438,7 @@ async def ingest(request: Request, file: UploadFile = File(...)):
                 "total": 0,
                 "percent": 0,
                 "players": [],
-                "message": "Waiting for the ingest worker…",
+                "message": "Waiting to start…",
             },
         }
 
@@ -393,7 +458,9 @@ async def ingest(request: Request, file: UploadFile = File(...)):
 def ingest_status(job_id: str):
     job = _job_snapshot(job_id)
     if job is None:
-        raise HTTPException(404, "ingest job not found")
+        raise HTTPException(
+            404, "This upload is no longer known to the app. Upload the demo again."
+        )
     return job
 
 
@@ -425,9 +492,7 @@ def _opted_out_as_403(ns: dict) -> Iterator[None]:
     try:
         yield
     except ns["store"].OptedOutError as e:
-        raise HTTPException(
-            403, f"{e}: no voiceprint is stored and none can be compared"
-        ) from e
+        raise HTTPException(403, f"{e}, so nothing is stored about them.") from e
 
 
 @router.get("/opt-outs")
@@ -455,8 +520,143 @@ def opt_in(steamid: str):
     """Remove a player from the exclusion list. Deleted data is not restored."""
     ns = _load()
     if not ns["store"].opt_in(steamid):
-        raise HTTPException(404, f"{steamid} is not on the exclusion list")
+        raise HTTPException(404, "This player is not on the opt-out list.")
     return {"steamid": steamid}
+
+
+# --- compare two players ----------------------------------------------------
+
+
+@contextmanager
+def _refusals_as_http_errors(ns: dict) -> Iterator[None]:
+    try:
+        yield
+    except ns["store"].OptedOutError as e:
+        raise HTTPException(
+            403, "This player asked not to be analysed, so nothing is stored."
+        ) from e
+    except ns["compare"].UnknownSpeakerError as e:
+        raise HTTPException(404, str(e)) from e
+    except ns["compare"].CannotCompareError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+def _speaker_json(speaker) -> dict:
+    return {
+        "steamid": speaker.steamid,
+        "nickname": speaker.nickname,
+        "speech_sec": round(speaker.speech_sec, 1),
+        "has_clip": speaker.has_clip,
+    }
+
+
+@router.get("/demos")
+def demos():
+    return [
+        {
+            "demo_id": demo.id,
+            "name": demo.name,
+            "created_at": f"{demo.created_at.isoformat()}Z",
+            "speaker_count": speaker_count,
+        }
+        for demo, speaker_count in _load()["store"].all_demos()
+    ]
+
+
+@router.get("/demos/{demo_id}/speakers")
+def demo_speakers(demo_id: DemoId):
+    """List everyone who talked in a demo, longest first."""
+    store = _load()["store"]
+    demo = store.get_demo(demo_id)
+    if demo is None:
+        raise HTTPException(404, "This demo does not exist.")
+    return {
+        "demo_id": demo.id,
+        "name": demo.name,
+        "speakers": [
+            {**_speaker_json(speaker), "usable": speaker.usable}
+            for speaker in store.speakers_in_demo(demo_id)
+        ],
+    }
+
+
+@router.post("/compare")
+def compare(req: CompareReq):
+    """Tell whether two players, chosen in two demos, have the same voice."""
+    ns = _load()
+    ref = ns["compare"].SpeakerRef
+    with _refusals_as_http_errors(ns):
+        result = ns["compare"].compare_players(
+            ref(req.a.demo_id, req.a.steamid), ref(req.b.demo_id, req.b.steamid)
+        )
+
+    def side(speaker, recordings: int) -> dict:
+        demo = ns["store"].get_demo(speaker.demo_id)
+        return {
+            "demo_id": speaker.demo_id,
+            "demo_name": demo.name if demo else None,
+            **_speaker_json(speaker),
+            "recordings": recordings,
+        }
+
+    return {
+        "a": side(result.a, result.recordings_a),
+        "b": side(result.b, result.recordings_b),
+        "verdict": result.verdict,
+        "confidence": result.confidence,
+        "position": result.position,
+        "score": round(result.score, 3),
+        "warnings": result.warnings,
+        "details": {
+            "pair_scores": [round(score, 3) for score in result.pair_scores],
+            "agreement": round(result.agreement, 2),
+            "compared_speech_sec": round(result.compared_speech_sec, 1),
+            "different_below": result.limits.different_below,
+            "same_from": result.limits.same_from,
+            "preprocessing": result.preprocessing,
+        },
+    }
+
+
+@router.post("/closest")
+def closest(req: ClosestReq):
+    """Rank the players of another demo by how close their voice is."""
+    ns = _load()
+    chosen = ns["compare"].SpeakerRef(req.demo_id, req.steamid)
+    with _refusals_as_http_errors(ns):
+        results = ns["compare"].closest_players(chosen, req.other_demo_id)
+    return {
+        "results": [
+            {
+                **_speaker_json(result.b),
+                "verdict": result.verdict,
+                "position": result.position,
+                "score": round(result.score, 3),
+            }
+            for result in results
+        ]
+    }
+
+
+@router.get("/clips/{demo_id}/{steamid}")
+def clip(demo_id: DemoId, steamid: SteamId, request: Request):
+    """Play a short recording. It comes from the database, never from a path."""
+    audio = _load()["store"].get_clip(demo_id, steamid)
+    if audio is None:
+        raise HTTPException(404, "There is no recording to play for this player.")
+    # no-store: a browser must not keep the voice of someone who opts out.
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+    # Browsers ask for a byte range to move inside the clip; Safari always does.
+    wanted = re.fullmatch(
+        r"bytes=([0-9]{1,9})-([0-9]{0,9})", request.headers.get("range", "")
+    )
+    if wanted:
+        start = int(wanted[1])
+        end = min(int(wanted[2] or len(audio)), len(audio) - 1)
+        if start <= end:
+            headers["Content-Range"] = f"bytes {start}-{end}/{len(audio)}"
+            return Response(audio[start : end + 1], 206, headers, "audio/mpeg")
+    return Response(audio, headers=headers, media_type="audio/mpeg")
 
 
 # --- linking ----------------------------------------------------------------
@@ -470,7 +670,10 @@ def verify(req: VerifyReq):
             req.steamid_a, req.steamid_b, threshold=req.threshold
         )
     if res is None:
-        raise HTTPException(404, "one or both players have no embedding")
+        raise HTTPException(
+            404,
+            "One of these players has no stored voice. Upload a demo where they talk.",
+        )
     pa = ns["store"].get_player(req.steamid_a)
     pb = ns["store"].get_player(req.steamid_b)
     evidence = asdict(res)

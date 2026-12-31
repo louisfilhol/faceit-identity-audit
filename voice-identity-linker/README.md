@@ -16,9 +16,37 @@ provides a Typer CLI.
                               local SQLite ← similarity/evidence aggregation
 ```
 
-## Evidence policy
+## Comparing two players
 
-The verifier returns `same`, `different`, or `inconclusive`. A definitive
+"Do these two players, in two demos, have the same voice?" is answered by
+`POST /api/voice/compare`, even with one recording of each player:
+
+- the verdict is `same`, `different`, or `unclear`;
+- the confidence is `low` or `medium`. It is `low` when there is little speech,
+  when recordings disagree, or when only some of them had silence removed.
+  Nothing measured so far supports a high confidence;
+- every stored demo of both players is used. Each pair of demos has one vote,
+  however long the recordings are, and the score is the median of the votes. Two
+  recordings of the same account are only compared with each other.
+
+The score of a pair is the cosine between the mean voiceprints of the two
+recordings. The limits that turn it into a verdict depend on the seconds of
+speech, and are all in `core/decision_limits.py`. They were
+[measured on public speech](eval/RESULTS.md) made to sound like voice chat, not
+on real CS2 voices. Under 3 seconds of speech, the answer is always `unclear`.
+
+| Endpoint, under `/api/voice` | Purpose |
+|---|---|
+| `GET /demos` | Ingested demos, newest first |
+| `GET /demos/{demo_id}/speakers` | Who talked, and who has enough speech |
+| `POST /compare` | Compare two players chosen in two demos |
+| `POST /closest` | Rank the players of another demo by similarity |
+| `GET /clips/{demo_id}/{steamid}` | Play up to 10 s of a player (MP3) |
+
+## Stricter rule of the CLI
+
+The CLI commands and the older `POST /verify` and `/match` endpoints use a
+stricter rule that needs several demos per player. That verifier returns `same`, `different`, or `inconclusive`. A definitive
 result requires multiple distinct demos for both players, compatible
 preprocessing, a score outside the uncertainty band, and sufficient demo-pair
 agreement. Long recordings do not receive extra voting weight simply because
@@ -34,7 +62,7 @@ report final performance on held-out speakers.
 
 - Linux x86_64.
 - Python 3.11–3.12 for the unified install.
-- `curl`, `unzip`, and `ffmpeg`/`ffprobe` on `PATH`.
+- `curl`, `unzip`, `ffmpeg`, and `zstd` (FACEIT demos are `.dem.zst`) on `PATH`.
 - About 2–3 GB free for the CPU environment, extractor, and model;
   keep at least 5 GiB free for demo extraction.
 - 4 GiB RAM minimum; 8 GiB recommended for long recordings.
@@ -85,8 +113,8 @@ Run commands from this directory with the root interpreter:
 ../.venv/bin/python cli.py opt-in <steamid>
 ```
 
-`ingest` exits with an error when voices were found but none could be embedded,
-for example because the model is missing. A demo where everyone was skipped is a
+`ingest` exits with an error when the demo cannot be read, contains no voices, or
+when none of its voices could be embedded, for example because the model is missing. A demo where everyone was skipped is a
 normal result.
 
 ## Who is processed, and how to opt someone out
@@ -99,7 +127,8 @@ tool does not upload them anywhere.
 When a player asks to be left out, run `opt-out` with their SteamID64. It works
 even if the player was never seen, and in one transaction it:
 
-- deletes their voiceprints, their player record, and any entry in the
+- deletes their voiceprints, their playable clips, the list of demos they talked
+  in, their player record, and any entry in the
   `consent_log` table of an older database;
 - adds their SteamID and the date to the exclusion list. That is the only record
   kept.
@@ -145,8 +174,13 @@ data/
 ├── demos/            retained input demos
 ├── wav/              audio extracted during an ingest
 ├── models/           local model files
-└── voiceprints.db    embeddings, player metadata, and exclusion list
+└── voiceprints.db    embeddings, player metadata, clips, and exclusion list
 ```
+
+For each voiceprint, the database also keeps up to 10 seconds of the player's
+clearest speech, so that the user can listen to both voices. Demos ingested by
+an earlier version have no clip. Players with too little speech are listed as
+such, without a voiceprint or a clip.
 
 Each ingest works in its own `data/wav/.ingest-*` directory, which is removed
 when it ends. If the process is killed, the next ingest, `opt-out`, or web server
@@ -159,7 +193,8 @@ Earlier versions of `scan` left the WAVs of every player of the demo in
 
 Do not copy this directory into an issue, test fixture, release archive, or Git
 commit. Delete data when the purpose and retention period end. Voice embeddings
-are not anonymous merely because the source WAV was removed.
+are not anonymous merely because the source WAV was removed, and the clips are
+recordings of real people.
 
 Earlier versions kept a logged-in FACEIT browser profile in
 `data/faceit-browser/`. Nothing uses it any more; delete it if it exists, since
@@ -192,12 +227,20 @@ scores on an authorized local pair set.
 | `core/extractor.py` | Verified `csgove` wrapper and filename parsing |
 | `core/audio.py` | Decode, mono/16 kHz conversion, and optional VAD |
 | `core/embedder.py` | Lazy CPU ECAPA loading and bounded windows |
+| `core/setup_check.py` | What is missing on this machine, and user errors |
 | `core/store.py` | SQLite schema, migrations, transactions, and opt-out |
-| `core/linking.py` | Evidence aggregation, matching, and clustering |
+| `core/compare.py` | Comparison of two players chosen in two demos |
+| `core/decision_limits.py` | Limits between same, unclear, and different |
+| `core/linking.py` | Stricter verification, matching, and clustering |
 | `core/pipeline.py` | Extraction/embedding/storage orchestration and cleanup |
 | `eval/` | Reviewable manifests and local threshold analysis |
 
 ## Troubleshooting
+
+The web app shows one plain sentence per problem; the technical cause is in the
+server log. `GET /api/health` returns `voice_problem`, a sentence when something
+is missing on this machine (Python packages, `csgove`, `ffmpeg`, `zstd`) and
+`null` otherwise. Uploads are refused with the same sentence.
 
 - **Model unavailable/offline error:** run once with `HF_HUB_OFFLINE=0` or use
   `PREDOWNLOAD_MODEL=1 ./setup.sh` at the repository root.
@@ -209,7 +252,7 @@ scores on an authorized local pair set.
   downloaded binary and neighboring shared libraries exist in `bin/`.
 - **Audio decode fails:** install `ffmpeg` and ensure the demo actually contains
   voice data; Valve matchmaking demos may omit it.
-- **Verdict stays inconclusive:** this is expected for thin or conflicting
+- **CLI verdict stays inconclusive:** this is expected for thin or conflicting
   evidence. Add independent demos; do not weaken safeguards to force a result.
 
 Project code is AGPL-3.0-only. The separately downloaded `csgove` executable is

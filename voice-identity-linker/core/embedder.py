@@ -21,6 +21,7 @@ import config
 import numpy as np
 
 from core import audio
+from core.setup_check import NOT_INSTALLED, UserError
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +32,10 @@ _embedder_fn = None  # underlying encode callable
 
 class NotEnoughSpeechError(ValueError):
     """The clip is fine, but too little speech is left to embed it."""
+
+    def __init__(self, message: str, speech_seconds: float = 0.0) -> None:
+        super().__init__(message)
+        self.speech_seconds = speech_seconds
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,7 @@ class EmbeddingOutput:
     speech_ratio: float
     preprocessing: str
     segment_count: int
+    excerpt: np.ndarray | None = None  # the clearest seconds of speech, 16 kHz
 
 
 def _load():
@@ -53,14 +59,23 @@ def _load():
     with _lock:
         if _verifier is not None:
             return _verifier
-        from speechbrain.inference.speaker import SpeakerRecognition
+        try:
+            from speechbrain.inference.speaker import SpeakerRecognition
+        except ImportError as e:
+            raise UserError(NOT_INSTALLED) from e
 
         log.info("loading speaker model %s (CPU)...", config.MODEL_NAME)
-        _verifier = SpeakerRecognition.from_hparams(
-            source=config.MODEL_NAME,
-            savedir=str(config.DATA_DIR / "models" / "ecapa"),
-            run_opts={"device": "cpu"},
-        )
+        try:
+            _verifier = SpeakerRecognition.from_hparams(
+                source=config.MODEL_NAME,
+                savedir=str(config.DATA_DIR / "models" / "ecapa"),
+                run_opts={"device": "cpu"},
+            )
+        except Exception as e:  # network, cache and file errors of many kinds
+            raise UserError(
+                "The voice model could not be downloaded. Check your internet "
+                "connection, then upload the demo again."
+            ) from e
         _embedder_fn = _verifier.encode_batch
         log.info("model loaded.")
         return _verifier
@@ -81,10 +96,11 @@ def embed_file_detailed(
     seconds = prepared.speech_seconds
     ok, reason = audio.enough_speech(seconds)
     if not ok:
-        raise NotEnoughSpeechError(
-            f"{path.name}: {reason} after {prepared.preprocessing} "
-            f"({prepared.speech_ratio:.0%} speech retained)"
+        log.info(
+            "%.0f%% speech retained by %s",
+            *(prepared.speech_ratio * 100, prepared.preprocessing),
         )
+        raise NotEnoughSpeechError(reason, speech_seconds=seconds)
     if seconds < config.WARN_CLIP_SEC:
         log.warning("embedding short clip %s (%s)", path.name, reason)
 
@@ -124,6 +140,7 @@ def embed_file_detailed(
         speech_ratio=prepared.speech_ratio,
         preprocessing=prepared.preprocessing,
         segment_count=prepared.segment_count,
+        excerpt=audio.clearest_excerpt(prepared.wav, prepared.sample_rate),
     )
 
 

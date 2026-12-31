@@ -236,6 +236,28 @@ class OldDatabaseTest(TempDataTestCase):
         )
         self.assertEqual(self._legacy("SELECT COUNT(*) FROM consent_log"), [(2,)])
 
+    def test_old_demos_list_their_speakers(self):
+        hashed = f"/data/demos/{'a' * 64}.dem.zst"  # how web uploads are stored
+        c = sqlite3.connect(config.DB_PATH)
+        c.execute("INSERT INTO demos (source, path) VALUES ('upload', ?)", (hashed,))
+        c.execute("UPDATE players SET nickname = 'Nick' WHERE steamid = ?", (PLAYER,))
+        c.execute("UPDATE embeddings SET audio_sec = 45 WHERE steamid = ?", (PLAYER,))
+        c.commit()
+        c.close()
+
+        self.assertEqual(
+            [(demo.name, count) for demo, count in store.all_demos()],
+            [("Demo 2", 0), ("old.dem", 2)],
+        )
+        first = store.speakers_in_demo(1)[0]
+        self.assertEqual(
+            (first.steamid, first.nickname, first.speech_sec, first.usable),
+            (PLAYER, "Nick", 45.0, True),
+        )
+        # Uploading the demo again gives it back its name.
+        self.assertEqual(store.add_demo("upload", hashed, name="match.dem"), 2)
+        self.assertEqual(store.get_demo(2).name, "match.dem")
+
     def test_opt_out_also_clears_the_old_consent_log(self):
         self.assertEqual(store.opt_out(PLAYER), 1)
         self.assertEqual(self._legacy("SELECT steamid FROM consent_log"), [(OTHER,)])

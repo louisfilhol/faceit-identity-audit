@@ -25,9 +25,10 @@ from pathlib import Path
 
 import config
 import typer
-from core import embedder, extractor, linking, storage, store
-from core.pipeline import EmbeddingFailedError, demo_fingerprint, ingest_demo
+from core import audio, embedder, extractor, linking, storage, store
+from core.pipeline import demo_fingerprint, ingest_demo
 from core.pipeline import embedder_ok as pipeline_embedder_ok
+from core.setup_check import UserError
 from rich.console import Console
 from rich.table import Table
 
@@ -51,6 +52,15 @@ def _explain_opt_out() -> Iterator[None]:
         yield
     except store.OptedOutError as e:
         err.print(f"[red]{e}: no voiceprint is stored and none can be compared.")
+        raise typer.Exit(1)
+
+
+@contextmanager
+def _explain_user_error() -> Iterator[None]:
+    try:
+        yield
+    except UserError as e:
+        err.print(f"[red]{e}")
         raise typer.Exit(1)
 
 
@@ -89,7 +99,7 @@ def ingest(
                 source=source,
                 only_steamids=only_set,
             )
-        except EmbeddingFailedError as e:
+        except UserError as e:
             err.print(f"[red]{dem.name}: {e}")
             failed += 1
             continue
@@ -162,7 +172,7 @@ def scan(
         raise typer.Exit(1)
     console.rule(f"[cyan]{demo.name}")
     console.print(f"extracting {demo.name} ...")
-    with storage.private_workdir(config.WAV_DIR) as workdir:
+    with _explain_user_error(), storage.private_workdir(config.WAV_DIR) as workdir:
         result = extractor.extract(demo, output_dir=workdir / "wav")
         clip = next((c for c in result.clips if c.steamid == steamid), None)
         if clip is None:
@@ -199,7 +209,9 @@ def scan(
                 source="local",
                 path=str(demo.resolve()),
                 fingerprint=demo_fingerprint(demo),
+                name=demo.name,
                 nickname=clip.nickname,
+                playable=audio.encode_clip(embedded.excerpt),
             )
             distribution = linking.is_same_person(ref, steamid, threshold=threshold)
 

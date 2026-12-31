@@ -111,7 +111,7 @@ class CliTest(PipelineTestCase):
 
         self.embed = embed
         output = self.run_cli("ingest", str(self.demo), exit_code=1)
-        self.assertIn("model not found", output)
+        self.assertIn("None of the voices in this demo could be analysed", output)
 
 
 if __name__ == "__main__":

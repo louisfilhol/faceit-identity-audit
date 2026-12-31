@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The voice API over HTTP, with fakes instead of csgove and the speaker model."""
 
+import logging
 import sqlite3
 import sys
 import tempfile
@@ -18,7 +19,7 @@ if str(VOICE_DIR) not in sys.path:
     sys.path.insert(0, str(VOICE_DIR))
 
 import config  # noqa: E402
-from core import linking, pipeline, store  # noqa: E402
+from core import linking, pipeline, setup_check, store  # noqa: E402
 from core.embedder import EmbeddingOutput  # noqa: E402
 from core.models import Clip, ExtractionResult  # noqa: E402
 
@@ -54,8 +55,13 @@ def fake_embed(path) -> EmbeddingOutput:
     )
 
 
-class VoiceApiTest(unittest.TestCase):
+class VoiceApiTestCase(unittest.TestCase):
+    """A private data directory, and helpers to upload demos."""
+
     def setUp(self) -> None:
+        # The friends-monitor tests disable logging for the whole test run.
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.NOTSET)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         data = Path(directory.name)
@@ -65,6 +71,7 @@ class VoiceApiTest(unittest.TestCase):
             (config, "WAV_DIR", data / "wav"),
             (config, "DB_PATH", data / "voiceprints.db"),
             (config, "MIN_FREE_DISK_BYTES", 0),
+            (setup_check, "missing_parts", list),  # CI has no model or csgove
             (pipeline.extractor, "extract", fake_extract),
             (pipeline.embedder, "embed_file_detailed", fake_embed),
         ):
@@ -77,9 +84,9 @@ class VoiceApiTest(unittest.TestCase):
         """Upload the same demo and wait for its background job."""
         return self.wait_for(self.upload())
 
-    def upload(self) -> dict:
+    def upload(self, name: str = "match.dem", content: bytes = b"demo") -> dict:
         accepted = self.client.post(
-            "/api/voice/ingest", files={"file": ("match.dem", b"demo")}
+            "/api/voice/ingest", files={"file": (name, content)}
         )
         self.assertEqual(accepted.status_code, 202)
         return accepted.json()
@@ -108,6 +115,8 @@ class VoiceApiTest(unittest.TestCase):
         finally:
             c.close()
 
+
+class VoiceApiTest(VoiceApiTestCase):
     def verify(self):
         return self.client.post(
             "/api/voice/verify", json={"steamid_a": ALICE, "steamid_b": BOB}
@@ -224,7 +233,7 @@ class VoiceApiTest(unittest.TestCase):
             job = self.ingest()
 
         self.assertEqual(job["status"], "failed")
-        self.assertIn("model not found", job["error"])
+        self.assertIn("None of the voices", job["error"])
         self.assertEqual(list(config.DEMOS_DIR.iterdir()), [])
 
 

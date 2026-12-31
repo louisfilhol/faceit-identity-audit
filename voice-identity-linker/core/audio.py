@@ -20,7 +20,12 @@ from pathlib import Path
 import config
 import numpy as np
 
+from core.setup_check import NOT_INSTALLED, UserError
+
 log = logging.getLogger(__name__)
+
+# A stored clip is at most 10 s long; MP3 adds a little silence at both ends.
+CLIP_SEC = 9.8
 
 _vad_lock = threading.Lock()
 _vad_model = None
@@ -89,10 +94,7 @@ def _load_vad_model():
     try:
         from silero_vad import load_silero_vad
     except ImportError as e:
-        raise RuntimeError(
-            "VAD_ENABLED=1 but silero-vad is not installed; reinstall "
-            "voice-identity-linker/requirements.txt or set VAD_ENABLED=0"
-        ) from e
+        raise UserError(NOT_INSTALLED) from e
     _vad_model = load_silero_vad()
     return _vad_model
 
@@ -122,10 +124,7 @@ def prepare_speech(
     try:
         from silero_vad import get_speech_timestamps
     except ImportError as e:
-        raise RuntimeError(
-            "VAD_ENABLED=1 but silero-vad is not installed; reinstall "
-            "voice-identity-linker/requirements.txt or set VAD_ENABLED=0"
-        ) from e
+        raise UserError(NOT_INSTALLED) from e
 
     with _vad_lock:
         model = _load_vad_model()
@@ -198,6 +197,48 @@ def _ffmpeg_resample(path: str | Path, sr: int) -> tuple[np.ndarray, int]:
         tmp.unlink(missing_ok=True)
 
 
+def clearest_excerpt(wav: np.ndarray, sr: int) -> np.ndarray:
+    """Return the CLIP_SEC seconds of speech that are easiest to listen to.
+
+    The best window has the highest median loudness: the voice is present and
+    steady all along, where an average would favour a single shout.
+    """
+    block = sr // 2
+    window = int(CLIP_SEC * sr)
+    if len(wav) <= window:
+        return wav
+    blocks = wav[: len(wav) // block * block].reshape(-1, block)
+    loudness = np.sqrt(np.mean(blocks**2, axis=1))
+    windows = np.lib.stride_tricks.sliding_window_view(loudness, window // block)
+    start = int(np.argmax(np.median(windows, axis=1))) * block
+    return wav[start : start + window]
+
+
+def encode_clip(speech: np.ndarray | None, sr: int = config.TARGET_SR) -> bytes | None:
+    """Encode an excerpt as MP3, which every browser plays (about 60 KB).
+
+    Returns None if ffmpeg fails: a missing clip must not lose the voiceprint.
+    """
+    if speech is None or not np.any(speech):
+        return None
+    # Same peak for everyone, so that two voices can be compared by ear.
+    samples = (speech * (0.9 / np.max(np.abs(speech)))).astype("<f4").tobytes()
+    raw_input = ["-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0"]
+    mp3_output = ["-c:a", "libmp3lame", "-b:a", "48k", "-f", "mp3", "pipe:1"]
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-loglevel", "error", *raw_input, *mp3_output],
+            input=samples,
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("no playable clip: ffmpeg failed (%s)", e)
+        return None
+    return proc.stdout or None
+
+
 def duration(path: str | Path) -> float:
     """Duration in seconds via torchaudio, falling back to wave/ffmpeg."""
     path = Path(path)
@@ -219,7 +260,11 @@ def enough_speech(seconds: float) -> tuple[bool, str]:
     Between MIN and WARN we keep but warn.
     """
     if seconds < config.MIN_CLIP_SEC:
-        return False, f"too short ({seconds:.1f}s < {config.MIN_CLIP_SEC}s)"
+        # Rounded down, so that 1.99 s does not read as "2.0 s, at least 2 s".
+        return False, (
+            f"Not enough speech: {int(seconds * 10) / 10} s, "
+            f"at least {config.MIN_CLIP_SEC:g} s are needed."
+        )
     if seconds < config.WARN_CLIP_SEC:
         return True, f"short ({seconds:.1f}s < {config.WARN_CLIP_SEC}s warn)"
     return True, "ok"

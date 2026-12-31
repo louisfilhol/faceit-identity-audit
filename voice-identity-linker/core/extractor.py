@@ -28,6 +28,7 @@ from pathlib import Path
 import config
 
 from core.models import Clip, ExtractionResult
+from core.setup_check import NOT_INSTALLED, UserError
 
 log = logging.getLogger(__name__)
 
@@ -35,13 +36,17 @@ log = logging.getLogger(__name__)
 _STEAMID_RE = re.compile(r"7656\d{13}$")
 
 
-def _ensure_binary() -> Path:
-    if not config.CSGOVE_BIN.exists():
-        raise FileNotFoundError(
-            f"csgove binary not found at {config.CSGOVE_BIN}. "
-            "Download it: see README 'Setup'."
-        )
-    return config.CSGOVE_BIN
+# csgove exit codes for wrong arguments, or missing or unusable libraries.
+_CSGOVE_SETUP_EXIT_CODES = {10, 11, 20}
+
+UNREADABLE_DEMO = (
+    "This demo could not be read. The file may be damaged or incomplete: "
+    "download it again, then retry."
+)
+NO_VOICES = (
+    "No voices were found in this demo. Nobody used the voice chat, or the file is "
+    "incomplete: try another demo or download it again."
+)
 
 
 def _ld_library_path() -> str:
@@ -101,11 +106,10 @@ def extract(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    bin_path = _ensure_binary()
     env = {**os.environ, "LD_LIBRARY_PATH": _ld_library_path()}
 
     cmd = [
-        str(bin_path),
+        str(config.CSGOVE_BIN),
         "-mode",
         "split-compact",
         "-output",
@@ -113,17 +117,24 @@ def extract(
         str(demo_path),
     ]
     log.info("running csgove on %s", demo_path.name)
-    proc = subprocess.run(
-        cmd,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"csgove failed (exit {proc.returncode}):\n{proc.stderr.strip()}"
+    try:
+        proc = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",  # it quotes the first bytes of a damaged file
+            check=False,
         )
+    except OSError as e:  # missing, not executable, or for another system
+        raise UserError(NOT_INSTALLED) from e
+    if proc.returncode != 0:
+        log.error("csgove failed (exit %d): %s", proc.returncode, proc.stderr.strip())
+        if proc.returncode < 0:
+            raise RuntimeError(f"csgove was killed by signal {-proc.returncode}")
+        if proc.returncode in _CSGOVE_SETUP_EXIT_CODES:
+            raise UserError(NOT_INSTALLED)
+        raise UserError(UNREADABLE_DEMO)
     log.debug("csgove stdout: %s", proc.stdout.strip())
 
     clips: list[Clip] = []
@@ -145,6 +156,12 @@ def extract(
                 nickname=nickname,
             )
         )
+
+    if not clips:
+        # csgove also exits with 0 when it could not read the demo.
+        log.error("no voice extracted; csgove said: %s", proc.stderr.strip())
+        no_voices = not proc.stderr.strip() or "No voice data found" in proc.stderr
+        raise UserError(NO_VOICES if no_voices else UNREADABLE_DEMO)
 
     log.info("extracted %d player clips from %s", len(clips), demo_path.name)
     return ExtractionResult(

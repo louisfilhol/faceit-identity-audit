@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 import config
@@ -30,14 +31,16 @@ class IngestOutcomeTest(PipelineTestCase):
 
         self.embed = embed
 
-    def test_total_failure_raises_with_the_cause(self):
+    def test_total_failure_raises_and_logs_the_cause(self):
         self.voices = {"one": 10.0, "two": 10.0, "short": 0.5}
         self.embed_with(OSError("model not found"))
 
-        with self.assertRaisesRegex(
-            pipeline.EmbeddingFailedError, r"2 failed.*model not found"
+        with (
+            self.assertLogs("core.pipeline", "ERROR") as logs,
+            self.assertRaisesRegex(pipeline.EmbeddingFailedError, "None of the voices"),
         ):
             self.ingest()
+        self.assertIn("model not found", logs.output[0])
 
         self.assertIsNone(store.get_demo(1))
 
@@ -55,6 +58,29 @@ class IngestOutcomeTest(PipelineTestCase):
         self.assertEqual(
             self.ingest(),
             {"short": "skipped_short", "mostly silence": "skipped_short"},
+        )
+
+    def test_players_who_talked_too_little_are_remembered_as_not_usable(self):
+        self.voices = {"one": 10.0, "short": 0.5, "mostly silence": 12.0}
+        self.embed_with(
+            NotEnoughSpeechError("1.5s left", speech_seconds=1.5),
+            only_for="mostly silence",
+        )
+
+        self.ingest()
+
+        demo, speaker_count = store.all_demos()[0]
+        self.assertEqual((demo.name, speaker_count), ("match.dem", 3))
+        self.assertEqual(
+            [
+                (s.steamid, s.nickname, s.speech_sec, s.usable)
+                for s in store.speakers_in_demo(demo.id)
+            ],
+            [
+                ("one", "nick one", 30.0, True),
+                ("mostly silence", "nick mostly silence", 1.5, False),
+                ("short", "nick short", 0.5, False),
+            ],
         )
 
     def test_already_ingested_demo_is_not_a_failure(self):
@@ -134,6 +160,45 @@ class OptOutIngestTest(PipelineTestCase):
 
         store.opt_in(PLAYER)
         self.assertEqual(self.ingest(), {PLAYER: "embedded", OTHER: "skipped"})
+
+    def test_an_opted_out_player_with_little_speech_is_not_remembered(self):
+        self.voices = {PLAYER: 0.5, OTHER: 10.0}
+
+        def embed(path):  # OTHER is embedded after PLAYER was found too short
+            store.opt_out(PLAYER)
+            return embedding_output()
+
+        self.embed = embed
+        self.ingest()
+
+        self.assertEqual([s.steamid for s in store.speakers_in_demo(1)], [OTHER])
+        self.assertIsNone(store.get_player(PLAYER))
+
+        store.opt_out(OTHER)
+        self.assertEqual(store.speakers_in_demo(1), [])
+
+    def test_opt_out_deletes_the_playable_clip(self):
+        audio = {PLAYER: b"voice of the player", OTHER: b"voice of the other"}
+
+        def embed(path):
+            steamid = PLAYER if PLAYER in path else OTHER
+            return replace(embedding_output(), excerpt=audio[steamid])
+
+        self.embed = embed
+        with patch.object(pipeline.audio, "encode_clip", lambda excerpt: excerpt):
+            self.ingest()
+            self.assertEqual(store.get_clip(1, PLAYER), audio[PLAYER])
+            self.assertIn(audio[PLAYER], config.DB_PATH.read_bytes())
+
+            store.opt_out(PLAYER)
+            self.ingest()
+
+        self.assertIsNone(store.get_clip(1, PLAYER))
+        self.assertEqual(store.get_clip(1, OTHER), audio[OTHER])
+        # Nothing is left on the disk either, in the database or next to it.
+        for file in self.data.rglob("*"):
+            if file.is_file():
+                self.assertNotIn(audio[PLAYER], file.read_bytes(), file)
 
     def test_opting_out_while_being_embedded_stores_nothing(self):
         def embed(path):

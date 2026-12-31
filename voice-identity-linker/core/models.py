@@ -20,6 +20,29 @@ class Demo:
     path: str
     created_at: datetime
     fingerprint: str | None = None
+    name: str = ""  # what to show to the user
+
+
+@dataclass
+class Speaker:
+    """One player who talked in one demo."""
+
+    demo_id: int
+    steamid: str
+    nickname: str | None  # in that demo
+    speech_sec: float
+    usable: bool  # enough speech for a voiceprint
+    has_clip: bool  # a short recording can be played
+
+
+@dataclass
+class Recording:
+    """The voice of one player in one demo."""
+
+    demo_key: str  # see store.demo_evidence_key
+    vector: np.ndarray  # mean of the windows, weighted by their duration
+    speech_sec: float
+    preprocessing: set[str]
 
 
 @dataclass

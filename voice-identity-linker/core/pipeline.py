@@ -13,18 +13,20 @@ import logging
 import re
 import shutil
 import subprocess
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
 import config
 
-from core import embedder, extractor, storage, store
+from core import audio, embedder, extractor, storage, store
 from core.models import ExtractionResult
+from core.setup_check import UserError, program_missing
 
 log = logging.getLogger(__name__)
 
 
-class EmbeddingFailedError(RuntimeError):
+class EmbeddingFailedError(UserError):
     """Every voice that should have been embedded failed."""
 
 
@@ -66,10 +68,7 @@ def _decompress_zstd(src: Path, dst: Path) -> None:
                 _copy_with_disk_guard(fi, fo, dst.parent)
             return
         except ImportError:
-            raise RuntimeError(
-                "cannot decompress .zst demo: neither the `zstd` CLI nor the "
-                "`zstandard` Python package is installed."
-            )
+            raise UserError(program_missing("zstd"))
     proc = subprocess.Popen(
         [zstd, "-d", "-c", str(src)],
         stdout=subprocess.PIPE,
@@ -86,12 +85,16 @@ def _decompress_zstd(src: Path, dst: Path) -> None:
         proc.wait()
         raise
     if returncode != 0:
-        raise RuntimeError(f"zstd failed: {stderr.strip()}")
+        log.error("zstd failed: %s", stderr.strip())
+        raise UserError(extractor.UNREADABLE_DEMO)
 
 
 def gzip_decompress(src: Path, dst: Path) -> None:
-    with gzip.open(str(src), "rb") as fi, open(dst, "wb") as fo:
-        _copy_with_disk_guard(fi, fo, dst.parent)
+    try:
+        with gzip.open(str(src), "rb") as fi, open(dst, "wb") as fo:
+            _copy_with_disk_guard(fi, fo, dst.parent)
+    except (gzip.BadGzipFile, EOFError, zlib.error) as e:
+        raise UserError(extractor.UNREADABLE_DEMO) from e
 
 
 def _copy_with_disk_guard(source, destination, filesystem_path: Path) -> None:
@@ -132,8 +135,11 @@ def ingest_demo(
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
     web_upload: bool = False,
+    name: str | None = None,
 ) -> tuple[int, ExtractionResult, list[dict]]:
     """Ingest a demo and always apply success/failure retention rules.
+
+    `name` is the file name to show to the user, if it is not the one on disk.
 
     `web_upload` is only for the web layer: it allows deleting `demo_path` when
     another upload of the same match is already kept.
@@ -150,6 +156,7 @@ def ingest_demo(
                 stored_path=source_path,
                 wav_dir=wav_dir,
                 source=source,
+                name=name or source_path.name,
                 only_steamids=only_steamids,
                 progress_fn=progress_fn,
             )
@@ -201,6 +208,7 @@ def _ingest_demo(
     demo_path: str | Path,
     stored_path: str | Path,
     wav_dir: Path,
+    name: str,
     source: str = "local",
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
@@ -210,8 +218,8 @@ def _ingest_demo(
     Embeds every player whose clip is long enough — or only the players in
     `only_steamids` if given (the others are extracted to WAV but not embedded,
     which is the fast path for "check this one SteamID against a known voice").
-    Short clips are skipped with a logged reason. Players are upserted with
-    their observed nickname, except those who opted out: nothing about them is
+    Short clips are skipped with a logged reason, and their players remembered as
+    not usable. Players are upserted with their observed nickname, except those who opted out: nothing about them is
     embedded or stored.
     """
     demo_path = Path(demo_path).resolve()
@@ -219,6 +227,7 @@ def _ingest_demo(
         "source": source,
         "path": str(Path(stored_path).resolve()),
         "fingerprint": demo_fingerprint(demo_path),
+        "name": name,
     }
     demo_id = store.add_demo(**demo)
 
@@ -245,7 +254,7 @@ def _ingest_demo(
             }
         )
 
-    report("extracting", message=f"Extracting audio from {demo_path.name}…")
+    report("extracting", message=f"Reading the voices in {name}…")
 
     storage.require_free_space(
         config.WAV_DIR,
@@ -256,6 +265,7 @@ def _ingest_demo(
     result = extractor.extract(demo_path, output_dir=wav_dir, demo_id=demo_id)
 
     stats: list[dict] = []
+    short_speakers: list[tuple[str, str | None, float]] = []
     player_progress = [
         {
             "steamid": clip.steamid,
@@ -270,7 +280,7 @@ def _ingest_demo(
         "embedding",
         total=total,
         players=player_progress,
-        message=f"Embedding {total} player clip{'s' if total != 1 else ''}…",
+        message=f"Found {total} player{'s' if total != 1 else ''} talking…",
     )
 
     for index, clip in enumerate(result.clips):
@@ -280,7 +290,7 @@ def _ingest_demo(
             current=index,
             total=total,
             players=player_progress,
-            message=f"Embedding {clip.nickname or clip.steamid}…",
+            message=f"Analysing {clip.nickname or clip.steamid}…",
         )
 
         def finish(stat: dict, *, progress_index: int = index) -> None:
@@ -306,7 +316,7 @@ def _ingest_demo(
                 current=progress_index + 1,
                 total=total,
                 players=player_progress,
-                message=f"Processed {progress_index + 1} of {total} players",
+                message=f"Analysed {progress_index + 1} of {total} players",
             )
 
         if only_steamids is not None and clip.steamid not in only_steamids:
@@ -347,6 +357,7 @@ def _ingest_demo(
                 f"{clip.duration_sec:.1f}s",
                 reason,
             )
+            short_speakers.append((clip.steamid, clip.nickname, clip.duration_sec))
             finish(
                 {
                     "steamid": clip.steamid,
@@ -360,8 +371,13 @@ def _ingest_demo(
 
         try:
             embedded = embedder.embed_file_detailed(clip.path)
+            playable = audio.encode_clip(embedded.excerpt)
             demo_id, stored = store.add_clip(
-                clip.steamid, embedded, nickname=clip.nickname, **demo
+                clip.steamid,
+                embedded,
+                nickname=clip.nickname,
+                playable=playable,
+                **demo,
             )
             if not stored:  # by another ingest of this demo, in the meantime
                 finish(already_stored_stat)
@@ -388,6 +404,7 @@ def _ingest_demo(
         except store.OptedOutError:  # opted out while being embedded
             finish(opted_out_stat)
         except embedder.NotEnoughSpeechError as e:
+            short_speakers.append((clip.steamid, clip.nickname, e.speech_seconds))
             finish(
                 {
                     "steamid": clip.steamid,
@@ -397,7 +414,9 @@ def _ingest_demo(
                     "reason": str(e),
                 }
             )
-        except Exception as e:
+        except UserError:  # no model: every other voice would fail as well
+            raise
+        except Exception:
             log.exception("failed to embed %s", clip.path)
             finish(
                 {
@@ -405,7 +424,7 @@ def _ingest_demo(
                     "nickname": clip.nickname,
                     "status": "error",
                     "audio_sec": clip.duration_sec,
-                    "reason": str(e),
+                    "reason": "This voice could not be analysed.",
                 }
             )
 
@@ -414,9 +433,12 @@ def _ingest_demo(
     failures = [stat for stat in stats if stat["status"] == "error"]
     if failures and not any(stat["status"] == "embedded" for stat in stats):
         raise EmbeddingFailedError(
-            f"no voice could be embedded ({len(failures)} failed): "
-            f"{failures[0]['reason']}"
+            "None of the voices in this demo could be analysed. Restart the app and "
+            "try again. If it still fails, run ./setup.sh again."
         )
+    # Only now: a failed ingest must leave nothing behind.
+    if short_speakers:
+        demo_id = store.add_short_speakers(short_speakers, **demo)
     return demo_id, result, stats
 
 

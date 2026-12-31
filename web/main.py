@@ -114,6 +114,7 @@ def health():
         "status": "ok",
         "friends_configured": friends.is_configured(),
         "voice_available": voice.is_available(),
+        "voice_problem": voice.problem(),
     }
 
 
