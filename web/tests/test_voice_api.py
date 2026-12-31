@@ -54,7 +54,9 @@ def fake_embed(path) -> EmbeddingOutput:
     )
 
 
-class VoiceApiTest(unittest.TestCase):
+class VoiceApiTestCase(unittest.TestCase):
+    """A private data directory, and helpers to upload demos."""
+
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -77,9 +79,9 @@ class VoiceApiTest(unittest.TestCase):
         """Upload the same demo and wait for its background job."""
         return self.wait_for(self.upload())
 
-    def upload(self) -> dict:
+    def upload(self, name: str = "match.dem", content: bytes = b"demo") -> dict:
         accepted = self.client.post(
-            "/api/voice/ingest", files={"file": ("match.dem", b"demo")}
+            "/api/voice/ingest", files={"file": (name, content)}
         )
         self.assertEqual(accepted.status_code, 202)
         return accepted.json()
@@ -108,6 +110,8 @@ class VoiceApiTest(unittest.TestCase):
         finally:
             c.close()
 
+
+class VoiceApiTest(VoiceApiTestCase):
     def verify(self):
         return self.client.post(
             "/api/voice/verify", json={"steamid_a": ALICE, "steamid_b": BOB}

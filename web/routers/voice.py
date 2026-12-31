@@ -11,19 +11,42 @@ import copy
 import hashlib
 import logging
 import queue
+import re
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field
 
-router = APIRouter()
+
+class PlainErrorRoute(APIRoute):
+    """Describe an invalid request in one sentence, like every other error."""
+
+    def get_route_handler(self) -> Callable:
+        handle = super().get_route_handler()
+
+        async def handle_with_plain_errors(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except RequestValidationError as e:
+                fields = {".".join(map(str, item["loc"][1:])) for item in e.errors()}
+                raise HTTPException(
+                    422, f"Missing or invalid value: {', '.join(sorted(fields))}."
+                ) from e
+
+        return handle_with_plain_errors
+
+
+router = APIRouter(route_class=PlainErrorRoute)
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +117,7 @@ def _run_ingest_job(job_id: str, demo_path: Path) -> None:
         demo_id, _result, stats = ns["ingest_demo"](
             demo_path,
             web_upload=True,
+            name=job["filename"],
             progress_fn=lambda event: _set_job_progress(job_id, event),
         )
         with _ingest_lock:
@@ -173,7 +197,7 @@ def _load():
         raise HTTPException(500, f"voice module unavailable: {_state['error']}")
     try:
         import config  # noqa: F401
-        from core import linking, storage, store  # noqa: F401
+        from core import compare, linking, storage, store  # noqa: F401
         from core.pipeline import ingest_demo  # noqa: F401
     except Exception as e:  # noqa: BLE001
         _state["error"] = str(e)
@@ -182,6 +206,7 @@ def _load():
     _state["loaded"] = True
     _state["ns"] = {
         "config": config,
+        "compare": compare,
         "linking": linking,
         "store": store,
         "storage": storage,
@@ -191,6 +216,23 @@ def _load():
 
 
 # --- request models ---------------------------------------------------------
+
+DemoId = Annotated[int, Field(ge=1, le=2**63 - 1)]  # what an SQLite id can hold
+SteamId = Annotated[str, Field(pattern=r"^7656[0-9]{13}$")]
+
+
+class SpeakerChoice(BaseModel):
+    demo_id: DemoId
+    steamid: SteamId
+
+
+class CompareReq(BaseModel):
+    a: SpeakerChoice
+    b: SpeakerChoice
+
+
+class ClosestReq(SpeakerChoice):
+    other_demo_id: DemoId
 
 
 class VerifyReq(BaseModel):
@@ -457,6 +499,141 @@ def opt_in(steamid: str):
     if not ns["store"].opt_in(steamid):
         raise HTTPException(404, f"{steamid} is not on the exclusion list")
     return {"steamid": steamid}
+
+
+# --- compare two players ----------------------------------------------------
+
+
+@contextmanager
+def _refusals_as_http_errors(ns: dict) -> Iterator[None]:
+    try:
+        yield
+    except ns["store"].OptedOutError as e:
+        raise HTTPException(
+            403, "This player asked not to be analysed, so nothing is stored."
+        ) from e
+    except ns["compare"].UnknownSpeakerError as e:
+        raise HTTPException(404, str(e)) from e
+    except ns["compare"].CannotCompareError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+def _speaker_json(speaker) -> dict:
+    return {
+        "steamid": speaker.steamid,
+        "nickname": speaker.nickname,
+        "speech_sec": round(speaker.speech_sec, 1),
+        "has_clip": speaker.has_clip,
+    }
+
+
+@router.get("/demos")
+def demos():
+    return [
+        {
+            "demo_id": demo.id,
+            "name": demo.name,
+            "created_at": f"{demo.created_at.isoformat()}Z",
+            "speaker_count": speaker_count,
+        }
+        for demo, speaker_count in _load()["store"].all_demos()
+    ]
+
+
+@router.get("/demos/{demo_id}/speakers")
+def demo_speakers(demo_id: DemoId):
+    """List everyone who talked in a demo, longest first."""
+    store = _load()["store"]
+    demo = store.get_demo(demo_id)
+    if demo is None:
+        raise HTTPException(404, "This demo does not exist.")
+    return {
+        "demo_id": demo.id,
+        "name": demo.name,
+        "speakers": [
+            {**_speaker_json(speaker), "usable": speaker.usable}
+            for speaker in store.speakers_in_demo(demo_id)
+        ],
+    }
+
+
+@router.post("/compare")
+def compare(req: CompareReq):
+    """Tell whether two players, chosen in two demos, have the same voice."""
+    ns = _load()
+    ref = ns["compare"].SpeakerRef
+    with _refusals_as_http_errors(ns):
+        result = ns["compare"].compare_players(
+            ref(req.a.demo_id, req.a.steamid), ref(req.b.demo_id, req.b.steamid)
+        )
+
+    def side(speaker, recordings: int) -> dict:
+        demo = ns["store"].get_demo(speaker.demo_id)
+        return {
+            "demo_id": speaker.demo_id,
+            "demo_name": demo.name if demo else None,
+            **_speaker_json(speaker),
+            "recordings": recordings,
+        }
+
+    return {
+        "a": side(result.a, result.recordings_a),
+        "b": side(result.b, result.recordings_b),
+        "verdict": result.verdict,
+        "confidence": result.confidence,
+        "position": result.position,
+        "score": round(result.score, 3),
+        "warnings": result.warnings,
+        "details": {
+            "pair_scores": [round(score, 3) for score in result.pair_scores],
+            "agreement": round(result.agreement, 2),
+            "compared_speech_sec": round(result.compared_speech_sec, 1),
+            "different_below": result.limits.different_below,
+            "same_from": result.limits.same_from,
+            "preprocessing": result.preprocessing,
+        },
+    }
+
+
+@router.post("/closest")
+def closest(req: ClosestReq):
+    """Rank the players of another demo by how close their voice is."""
+    ns = _load()
+    chosen = ns["compare"].SpeakerRef(req.demo_id, req.steamid)
+    with _refusals_as_http_errors(ns):
+        results = ns["compare"].closest_players(chosen, req.other_demo_id)
+    return {
+        "results": [
+            {
+                **_speaker_json(result.b),
+                "verdict": result.verdict,
+                "position": result.position,
+                "score": round(result.score, 3),
+            }
+            for result in results
+        ]
+    }
+
+
+@router.get("/clips/{demo_id}/{steamid}")
+def clip(demo_id: DemoId, steamid: SteamId, request: Request):
+    """Play a short recording. It comes from the database, never from a path."""
+    audio = _load()["store"].get_clip(demo_id, steamid)
+    if audio is None:
+        raise HTTPException(404, "There is no recording to play for this player.")
+    # no-store: a browser must not keep the voice of someone who opts out.
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+    # Browsers ask for a byte range to move inside the clip; Safari always does.
+    wanted = re.fullmatch(
+        r"bytes=([0-9]{1,9})-([0-9]{0,9})", request.headers.get("range", "")
+    )
+    if wanted:
+        start = int(wanted[1])
+        end = min(int(wanted[2] or len(audio)), len(audio) - 1)
+        if start <= end:
+            headers["Content-Range"] = f"bytes {start}-{end}/{len(audio)}"
+            return Response(audio[start : end + 1], 206, headers, "audio/mpeg")
+    return Response(audio, headers=headers, media_type="audio/mpeg")
 
 
 # --- linking ----------------------------------------------------------------
