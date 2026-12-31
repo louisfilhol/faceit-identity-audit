@@ -5,15 +5,24 @@
 [![Python 3.11–3.12](https://img.shields.io/badge/python-3.11%E2%80%933.12-3776AB.svg)](pyproject.toml)
 [![React 19 + TypeScript](https://img.shields.io/badge/frontend-React%2019%20%C2%B7%20TypeScript%20%C2%B7%20Vite-61dafb.svg)](frontend)
 
-A local full-stack investigation dashboard that combines changes in public
-FACEIT friendship networks with optional speaker-similarity evidence from CS2
-demos. It is built with React and TypeScript on the frontend and FastAPI and
-Python on the backend. Results are deliberately presented as signals to review,
-never as proof of identity.
+**Are two CS2 accounts used by the same player? Review the evidence, not a verdict.**
 
-![Dashboard overview](docs/screenshots/dashboard.png)
+This local dashboard tracks changes in public FACEIT friend lists and compares
+voices extracted from CS2 match demos. It answers `same`, `different`, or
+`inconclusive`, shows why, and never claims proof.
 
-The dashboard uses **Signals** as its short product label.
+### [▶ Try the live demo](https://louisfilhol.github.io/faceit-identity-audit/)
+
+It runs in your browser with invented data. There is nothing to install.
+
+![Voice comparison: a similarity of 0.520 is reported as "Not enough evidence", with the reasons listed](docs/screenshots/voice-comparison.png)
+
+<details>
+<summary>Friend activity: how many friends two accounts share over time</summary>
+
+![Friend activity: two accounts go from one to four shared friends in three weeks](docs/screenshots/friend-activity.png)
+
+</details>
 
 ## What it demonstrates
 
@@ -35,7 +44,35 @@ The dashboard uses **Signals** as its short product label.
 > You are responsible for following the laws and terms of service that apply to
 > you. The software is provided without warranty.
 
+## Design decisions
+
+- **Say "inconclusive" rather than guess.** A definitive answer needs at least
+  two demos per player, a score outside an uncertainty band, and agreement
+  between demo pairs
+  ([`linking.py`](voice-identity-linker/core/linking.py)).
+- **One demo pair, one vote.** A long match produces many more voice samples than
+  a short one. Scores are grouped by demo pair first, so a single recording
+  cannot dominate the result.
+- **Localhost still needs protection.** Any page open in the same browser can
+  send requests to a local server, so foreign `Host` headers and cross-origin
+  writes are refused ([`security.py`](web/security.py)).
+- **An incomplete answer is an error.** Reading a partial FACEIT response as a
+  full friend list would report everyone missing as removed, so the check fails
+  and the last snapshot stays as it is.
+
 ## Architecture
+
+```mermaid
+flowchart LR
+  demo[CS2 demo] --> extract[One audio file<br/>per player] --> vad[Speech<br/>detection] --> embed[Speaker<br/>embeddings]
+  faceit[Public FACEIT<br/>friend lists] --> diff[Compare with<br/>last snapshot]
+  diff -.-> discord[Discord alert]
+  embed --> voicedb[(Voice<br/>SQLite)]
+  diff --> frienddb[(Friends<br/>SQLite)]
+  voicedb --> api[FastAPI]
+  frienddb --> api
+  api --> ui[React<br/>dashboard]
+```
 
 | Component | What it does | Data and network behavior |
 |---|---|---|
@@ -72,8 +109,9 @@ model download on the first voice operation. Demo files and transient WAVs
 need additional space; the app reserves 5 GiB free by default. Use
 `./setup.sh --skip-frontend` to skip the dashboard build.
 
-Want a tour without private data or model downloads? Open
-<http://127.0.0.1:8000/?demo=1#/overview> — demo mode is read-only, clearly
+To see the same tour as the [live
+demo](https://louisfilhol.github.io/faceit-identity-audit/) on your own server,
+open <http://127.0.0.1:8000/?demo=1#/overview>. Demo mode is read-only, clearly
 banner-marked, and answered entirely from local synthetic fixtures (requests
 never touch the server). A normal build only enters it with the explicit
 `?demo=1` parameter; a build made with `VITE_DEMO_ONLY=1` is always in demo mode
