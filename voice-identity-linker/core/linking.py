@@ -6,9 +6,9 @@ This is the product layer from the spec:
 - find_matches(voice_or_steam) → nearest neighbors in the DB
 - cluster_demo(demo_id)        → group voices by similarity, ignore Steam IDs
 
-Consent gating: by default, non-consented embeddings are excluded from
-cross-account search results. INVESTIGATIVE_MODE explicitly overrides that
-privacy-preserving default for legally reviewed internal use.
+Consent gating: players without recorded consent are always excluded from
+cross-account search results. The gate covers find_matches only, not storage,
+pair verification, or clustering.
 """
 
 from __future__ import annotations
@@ -22,13 +22,6 @@ from core import embedder, store
 from core.models import MatchResult, VerifyResult
 
 log = logging.getLogger(__name__)
-
-
-def _gate(steamid: str, consent: bool) -> bool:
-    """Should this player's embedding appear in results?"""
-    if config.INVESTIGATIVE_MODE:
-        return True
-    return consent
 
 
 def is_same_person(
@@ -208,19 +201,18 @@ def find_matches(
     for sid, vec in idx.items():
         if exclude and sid == exclude:
             continue
-        score = embedder.cosine(query_vector, vec)
         player = store.get_player(sid)
-        consent = bool(player.consent) if player else False
-        if not _gate(sid, consent):
+        if player is None or not player.consent:
             continue
+        score = embedder.cosine(query_vector, vec)
         results.append(
             MatchResult(
                 steamid=sid,
-                nickname=player.nickname if player else None,
+                nickname=player.nickname,
                 score=score,
                 clip_count=sum(e.clip_count for e in store.embeddings_for(sid)),
                 audio_sec=sum(e.audio_sec for e in store.embeddings_for(sid)),
-                consent=consent,
+                consent=player.consent,
             )
         )
     results.sort(key=lambda r: r.score, reverse=True)

@@ -83,10 +83,10 @@ Run commands from this directory with the root interpreter:
 ../.venv/bin/python cli.py consent <steamid> --grant
 ```
 
-The privacy-preserving default is `INVESTIGATIVE_MODE=0`, so non-consented
-players are excluded from cross-account search results. Explicit pair
-verification remains available for controlled review. Set investigative mode
-only after documenting a lawful basis and safeguards.
+Players without recorded consent are always excluded from cross-account search
+results; no setting overrides this. The check covers search results only: ingest
+stores voiceprints without checking consent, and pair verification and demo
+clustering do not check it either.
 
 ## Web UI
 
@@ -139,7 +139,7 @@ scores on an authorized local pair set.
 | Path | Purpose |
 |---|---|
 | `cli.py` | Typer entry point |
-| `config.py` | Environment parsing, paths, thresholds, retention, privacy defaults |
+| `config.py` | Environment parsing, paths, thresholds, and retention |
 | `core/extractor.py` | Verified `csgove` wrapper and filename parsing |
 | `core/audio.py` | Decode, mono/16 kHz conversion, and optional VAD |
 | `core/embedder.py` | Lazy CPU ECAPA loading and bounded windows |
@@ -152,8 +152,8 @@ scores on an authorized local pair set.
 
 - **Model unavailable/offline error:** run once with `HF_HUB_OFFLINE=0` or use
   `PREDOWNLOAD_MODEL=1 ./setup.sh` at the repository root.
-- **No matches:** grant consent for relevant players, or review the documented
-  `INVESTIGATIVE_MODE` override. Also confirm embeddings exist with `players`.
+- **No matches:** only players with recorded consent can appear. Record consent
+  only if they gave it, and confirm embeddings exist with `players`.
 - **`csgove` fails:** confirm Linux x86_64, re-run root setup, and check that the
   downloaded binary and neighboring shared libraries exist in `bin/`.
 - **Audio decode fails:** install `ffmpeg` and ensure the demo actually contains

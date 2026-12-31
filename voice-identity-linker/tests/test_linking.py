@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
+import importlib
+import os
 import unittest
 from datetime import datetime
 from unittest.mock import patch
 
 import numpy as np
 from core import linking
-from core.models import Embedding
+from core.models import Embedding, Player
 
 
 def emb(
@@ -121,6 +123,29 @@ class VerificationDistributionTests(unittest.TestCase):
         self.assertFalse(result.same_speaker)
         self.assertEqual(result.agreement, 1.0)
         self.assertEqual(result.same_pair_fraction, 0.0)
+
+
+class ConsentGateTests(unittest.TestCase):
+    def test_investigative_mode_env_does_not_bypass_consent(self):
+        players = {
+            "consented": Player(steamid="consented", nickname=None, consent=True),
+            "refused": Player(steamid="refused", nickname=None, consent=False),
+        }
+        vector = np.asarray([1, 0], dtype=np.float32)
+        index = dict.fromkeys([*players, "unknown"], vector)
+
+        # Reload so config reads the variable, then restore the clean module.
+        self.addCleanup(importlib.reload, linking.config)
+        with (
+            patch.dict(os.environ, {"INVESTIGATIVE_MODE": "1"}),
+            patch.object(linking.store, "_build_index", return_value=index),
+            patch.object(linking.store, "get_player", side_effect=players.get),
+            patch.object(linking.store, "embeddings_for", return_value=[]),
+        ):
+            importlib.reload(linking.config)
+            results = linking.find_matches(vector)
+
+        self.assertEqual([r.steamid for r in results], ["consented"])
 
 
 if __name__ == "__main__":

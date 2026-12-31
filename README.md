@@ -168,7 +168,6 @@ template is [.env.example](voice-identity-linker/.env.example).
 | `MODEL_NAME` | SpeechBrain ECAPA | Hugging Face speaker model identifier |
 | `DEFAULT_THRESHOLD` | `0.5` | Local starting threshold; tune on consented held-out data |
 | `VAD_ENABLED` | `1` | Strip non-speech with Silero VAD |
-| `INVESTIGATIVE_MODE` | `0` | When `1`, include non-consented players in cross-account search |
 | `HF_HUB_OFFLINE` | `0` in `run.sh` | Set to `1` only after the model is cached |
 | `PORT` | `8000` | Web server port |
 

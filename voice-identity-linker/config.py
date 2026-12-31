@@ -114,9 +114,6 @@ VAD_SPEECH_PAD_MS = _env_int("VAD_SPEECH_PAD_MS", 30)
 # Default reference voiceprint for `scan` (the known reference player).
 REF_STEAMID = os.environ.get("REF_STEAMID", "")
 
-# --- Privacy / consent ------------------------------------------------------
-INVESTIGATIVE_MODE = _env_bool("INVESTIGATIVE_MODE", False)
-
 
 def ensure_dirs() -> None:
     """Create the runtime data directories if they don't exist."""
