@@ -6,8 +6,10 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import logging
 import sqlite3
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ if str(FRIENDS_DIR) not in sys.path:
 import faceit_friends as fm  # noqa: E402
 
 GUID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+GUID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 ALPHA = {"id": "friend-a", "nickname": "Alpha"}
 BRAVO = {"id": "friend-b", "nickname": "Bravo"}
 WEBHOOK = "https://discord.invalid/hook"
@@ -69,9 +72,7 @@ def answer_with(monkeypatch: pytest.MonkeyPatch, *pages: dict) -> None:
 
 def check(conn: sqlite3.Connection, guid: str = GUID_A) -> tuple[int, int]:
     account = {"guid": guid, "label": "test"}
-    changes = fm.process_account(conn, account, WEBHOOK, "", alert_on_seed=False)
-    conn.commit()
-    return changes
+    return fm.process_account(conn, account, WEBHOOK, "", alert_on_seed=False)
 
 
 def stored(guid: str = GUID_A) -> tuple[list[str], list[tuple[str, str]]]:
@@ -175,3 +176,107 @@ def test_a_truncated_download_is_retried(monkeypatch: pytest.MonkeyPatch) -> Non
     answers = iter([Truncated(), FakeResponse(json.dumps(page([ALPHA])).encode())])
     monkeypatch.setattr(fm.urllib.request, "urlopen", lambda *_a, **_k: next(answers))
     assert fm.fetch_all_friends(GUID_A) == [ALPHA]
+
+
+# --------------------------------------------------------------------------- #
+# Fetch, then write, then alert
+# --------------------------------------------------------------------------- #
+
+
+def assert_database_is_writable() -> None:
+    other = sqlite3.connect(fm.DB_PATH, timeout=0)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        other.rollback()
+    finally:
+        other.close()
+
+
+def test_no_write_lock_is_held_during_network_calls(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = {GUID_A: [[ALPHA], [BRAVO]], GUID_B: [[], [ALPHA]]}
+
+    def fetch(guid: str) -> list[dict]:
+        assert_database_is_writable()
+        return answers[guid].pop(0)
+
+    def send(*_args: object) -> bool:
+        assert_database_is_writable()
+        return True
+
+    monkeypatch.setattr(fm, "fetch_all_friends", fetch)
+    monkeypatch.setattr(fm, "send_discord", send)
+    assert [check(conn, guid) for guid in (GUID_A, GUID_B)] == [(0, 0), (0, 0)]
+    assert [check(conn, guid) for guid in (GUID_A, GUID_B)] == [(1, 1), (1, 0)]
+
+
+def test_change_is_committed_before_the_alert(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen_by_alert = []
+
+    def send(*_args: object) -> bool:
+        seen_by_alert.append(stored())
+        return True
+
+    monkeypatch.setattr(fm, "send_discord", send)
+    answer_with(monkeypatch, page([]), page([ALPHA]))
+    check(conn)
+    check(conn)
+    assert seen_by_alert == [(["friend-a"], [("added", "friend-a")])]
+
+
+def test_failed_write_changes_nothing_and_sends_no_alert(
+    conn: sqlite3.Connection, alerts: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer_with(monkeypatch, page([ALPHA]), page([BRAVO]), page([BRAVO]))
+    check(conn)
+
+    with monkeypatch.context() as broken:
+
+        def fail(*_args: object) -> None:
+            raise sqlite3.OperationalError("disk full")
+
+        broken.setattr(fm, "record_event", fail)
+        with pytest.raises(sqlite3.OperationalError):
+            check(conn)
+    assert stored() == (["friend-a"], [])
+    assert alerts == []
+
+    # The change is not lost: the next check finds it again.
+    assert check(conn) == (1, 1)
+    assert len(alerts) == 2
+
+
+def test_failed_alert_keeps_the_change_and_is_not_repeated(
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    attempts = []
+
+    def discord_is_down(*_args: object, **_kwargs: object) -> None:
+        attempts.append(1)
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(fm.urllib.request, "urlopen", discord_is_down)
+    caplog.set_level(logging.WARNING, logger="faceit")
+    answer_with(monkeypatch, page([]), page([ALPHA]), page([ALPHA]))
+    check(conn)
+
+    assert check(conn) == (1, 0)
+    assert stored() == (["friend-a"], [("added", "friend-a")])
+    assert "will not be sent again" in caplog.text
+
+    assert check(conn) == (0, 0)
+    assert len(attempts) == 1
+
+
+def test_malformed_webhook_neither_raises_nor_reaches_the_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="faceit")
+    assert fm.send_discord("discord.invalid/hook/secret-token", "hello") is False
+    assert "not a valid URL" in caplog.text
+    assert "secret-token" not in caplog.text

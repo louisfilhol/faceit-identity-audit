@@ -30,7 +30,10 @@ public per profile — we just hit it and diff against the last snapshot.
   log of every real add/remove detected after seeding.
   Existing databases are migrated automatically: seed additions are removed
   from event history and recoverable original `first_seen` values are restored.
-- **Alerts:** Discord webhook + `events.log`.
+  Each account is saved in its own short transaction, after the download.
+- **Alerts:** Discord webhook + `events.log`. Alerts go out after the change is
+  saved. If Discord cannot be reached, the failure is logged and the alert is
+  **not** sent again, but the change stays in the event history.
 
 ## Files
 

@@ -266,7 +266,6 @@ def _perform_check(force_alerts: bool = False) -> dict:
                 )
             except Exception as e:  # noqa: BLE001
                 results.append({"label": label, "ok": False, "error": str(e)})
-        conn.commit()
     finally:
         conn.close()
     return {"results": results}
