@@ -111,9 +111,11 @@ need additional space; the app reserves 5 GiB free by default. Use
 
 To see the same tour as the [live
 demo](https://louisfilhol.github.io/faceit-identity-audit/) on your own server,
-open <http://127.0.0.1:8000/?demo=1#/overview>. Demo mode is read-only, clearly
-banner-marked, and answered entirely from local synthetic fixtures (requests
-never touch the server). A normal build only enters it with the explicit
+open <http://127.0.0.1:8000/?demo=1>. The players are invented, a banner says
+so, and the voices are LibriSpeech recordings that the application really
+compared ([credits](frontend/src/demo/clips/clips.json)). Everything is answered
+inside the browser: requests never reach the server, and changes are forgotten
+when the page is closed. A normal build only enters demo mode with the explicit
 `?demo=1` parameter; a build made with `VITE_DEMO_ONLY=1` is always in demo mode
 and can be hosted as static files, without the backend.
 
