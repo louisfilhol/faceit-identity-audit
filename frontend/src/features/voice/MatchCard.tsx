@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Spinner } from "@/components/common/Spinner";
 import { useToast } from "@/components/common/Toast";
 import { matchVoice } from "@/api/voice";
+import { demoInitialComparison } from "@/demo/demoMode";
 import type { MatchResponse } from "@/api/types";
 
 /** Search form; results render in the sibling card (see VoicePage). */
@@ -16,7 +17,9 @@ export function MatchCard({
   setBusy: (busy: boolean) => void;
 }) {
   const toast = useToast();
-  const [steamid, setSteamid] = useState("");
+  const [steamid, setSteamid] = useState(
+    () => demoInitialComparison()?.a.steamid ?? "",
+  );
   const [k, setK] = useState("10");
 
   const onMatch = async () => {

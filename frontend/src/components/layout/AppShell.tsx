@@ -69,10 +69,11 @@ export function AppShell() {
         <main className="content" id="main-content">
           {isDemoMode() ? (
             <div className="banner warn" role="status">
-              <strong>Preview data</strong>
+              <strong>Demo with invented data</strong>
               <span>
-                You’re exploring a safe sample workspace. No real accounts are
-                connected.
+                demo_alpha and demo_bravo share several friends, so their voices
+                were compared. The result is inconclusive: a lead to review, not
+                proof of identity.
               </span>
             </div>
           ) : null}

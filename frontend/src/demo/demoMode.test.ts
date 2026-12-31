@@ -4,7 +4,7 @@ import * as friends from "@/api/friends";
 import * as voice from "@/api/voice";
 import { fetchHealth } from "@/api/health";
 import { computeOverlaps } from "@/features/overview/overlap";
-import { demoResponse, isDemoMode } from "./demoMode";
+import { demoInitialComparison, demoResponse, isDemoMode } from "./demoMode";
 
 const ALPHA = "76561197960000001";
 const BRAVO = "76561197960000002";
@@ -17,6 +17,7 @@ afterEach(() => {
 describe("demo mode activation", () => {
   it("is off by default and never activates on its own", () => {
     expect(isDemoMode()).toBe(false);
+    expect(demoInitialComparison()).toBeNull();
   });
 
   it("activates only with an explicit ?demo=1 parameter", () => {
@@ -199,6 +200,24 @@ describe("demo story", () => {
     expect(players.map((p) => p.nickname)).toEqual(
       accounts.map((a) => a.label),
     );
+  });
+
+  it("opens on an inconclusive result that its own numbers support", () => {
+    const evidence = demoInitialComparison();
+    if (!evidence) throw new Error("demo mode must have a comparison");
+    expect(evidence.a.steamid).toBe(ALPHA);
+    expect(evidence.b.steamid).toBe(BRAVO);
+    expect(evidence.verdict).toBe("inconclusive");
+    expect(evidence.same_speaker).toBeNull();
+    expect(evidence.score).toBeCloseTo(0.52);
+    expect(evidence.score).toBeGreaterThanOrEqual(evidence.band_low);
+    expect(evidence.score).toBeLessThan(evidence.band_high);
+    expect(evidence.pair_count).toBe(
+      evidence.demo_count_a * evidence.demo_count_b,
+    );
+    // The reasons quote the statistics shown next to them.
+    const spread = (evidence.score_p90 - evidence.score_p10).toFixed(3);
+    expect(evidence.reasons[0]).toContain(`P90−P10=${spread}`);
   });
 
   it("scores the control voice clearly below the uncertainty band", async () => {

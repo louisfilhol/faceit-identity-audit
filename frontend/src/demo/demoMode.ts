@@ -7,6 +7,7 @@
  * the client answers them from these fixtures or fails locally.
  */
 
+import type { VerifyEvidence } from "@/api/types";
 import * as fx from "./fixtures";
 
 export function isDemoMode(): boolean {
@@ -22,6 +23,11 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+/** The comparison the Voice page opens on; null outside demo mode. */
+export function demoInitialComparison(): VerifyEvidence | null {
+  return isDemoMode() ? fx.demoVerify(...fx.demoLinkedVoices) : null;
 }
 
 /** Resolve a demo response for a request, or null when unknown. */

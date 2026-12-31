@@ -1345,6 +1345,10 @@ button.overlap-item:hover {
 }
 
 /* Voice tools */
+.demo-pair {
+  margin: 12px 0 0;
+}
+
 .verify-evidence {
   margin-top: 14px;
   padding: 12px;
