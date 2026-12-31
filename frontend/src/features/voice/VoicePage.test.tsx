@@ -40,15 +40,15 @@ describe("voice module availability", () => {
     expect(
       mock.calls.find((c) => c.url === "/api/voice/players"),
     ).toBeUndefined();
-    // Consent messaging stays visible.
+    // The responsible-use reminder stays visible.
     expect(screen.getByText(/never proof of identity/i)).toBeTruthy();
   });
 
-  it("renders consent tags per player", async () => {
+  it("lists the stored players", async () => {
     window.location.hash = "#/voice";
     renderApp();
     expect(await screen.findByText("PlayerOne")).toBeTruthy();
-    expect(screen.getByText("yes")).toBeTruthy();
+    expect(screen.getByText("76561198000000001")).toBeTruthy();
   });
 });
 

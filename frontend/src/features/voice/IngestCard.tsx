@@ -23,6 +23,7 @@ const STATUS_LABEL: Record<string, string> = {
   skipped: "skipped",
   skipped_short: "short clip",
   skipped_other: "not selected",
+  skipped_opted_out: "opted out",
   error: "failed",
 };
 
@@ -87,9 +88,9 @@ export function IngestCard({ onIngested }: { onIngested: () => void }) {
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [clearedForDemo, setClearedForDemo] = useState<number | null>(null);
+  const [clearedForJob, setClearedForJob] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const finishedDemoRef = useRef<number | null>(null);
+  const finishedJobRef = useRef<string | null>(null);
 
   const job = ingest.job;
   const busy =
@@ -99,11 +100,12 @@ export function IngestCard({ onIngested }: { onIngested: () => void }) {
       job.status !== "failed");
 
   // Reset the picker once a job completes (state adjusted during render —
-  // the docs-sanctioned way to react to changed external data).
-  const completedDemoId =
-    job?.status === "completed" && job.result ? job.result.demo_id : null;
-  if (completedDemoId !== null && clearedForDemo !== completedDemoId) {
-    setClearedForDemo(completedDemoId);
+  // the docs-sanctioned way to react to changed external data). Tracked per
+  // job, since the same recording can be added again.
+  const completedJobId =
+    job?.status === "completed" && job.result ? job.job_id : null;
+  if (completedJobId !== null && clearedForJob !== completedJobId) {
+    setClearedForJob(completedJobId);
     setFile(null);
   }
 
@@ -133,8 +135,8 @@ export function IngestCard({ onIngested }: { onIngested: () => void }) {
   // One-shot side effects when a job finishes (external systems only).
   useEffect(() => {
     if (!job || job.status !== "completed" || !job.result) return;
-    if (finishedDemoRef.current === job.result.demo_id) return;
-    finishedDemoRef.current = job.result.demo_id;
+    if (finishedJobRef.current === job.job_id) return;
+    finishedJobRef.current = job.job_id;
     const players = job.result.players ?? [];
     const embedded = players.filter((p) => p.status === "embedded").length;
     rememberDemo({

@@ -200,6 +200,11 @@ describe("ingest card", () => {
                 status: "error",
                 reason: "decode failed",
               },
+              {
+                steamid: "3",
+                nickname: "Excluded",
+                status: "skipped_opted_out",
+              },
             ],
             message: "Embedding…",
           },
@@ -219,5 +224,6 @@ describe("ingest card", () => {
     expect(screen.getByText(/0.4s audio/)).toBeTruthy();
     expect(screen.getByText("failed")).toBeTruthy();
     expect(screen.getByText(/decode failed/)).toBeTruthy();
+    expect(screen.getByText("opted out")).toBeTruthy();
   }, 20_000);
 });
