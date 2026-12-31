@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import logging
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -130,8 +131,15 @@ def ingest_demo(
     source: str = "local",
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
+    web_upload: bool = False,
 ) -> tuple[int, ExtractionResult, list[dict]]:
-    """Ingest a demo and always apply success/failure retention rules."""
+    """Ingest a demo and always apply success/failure retention rules.
+
+    `web_upload` is only for the web layer: it allows deleting `demo_path` when
+    another upload of the same match is already kept.
+    """
+    if web_upload:
+        source = "upload"
     source_path = Path(demo_path).resolve()
     with storage.private_workdir(config.WAV_DIR) as workdir:
         working_path = ensure_dem(source_path, workdir)
@@ -145,7 +153,7 @@ def ingest_demo(
                 only_steamids=only_steamids,
                 progress_fn=progress_fn,
             )
-            if source == "upload":
+            if web_upload:
                 _keep_one_upload(response[0], source_path)
             _keep_configured_artifacts(source_path, working_path, wav_dir)
         except Exception:
@@ -158,18 +166,17 @@ def _keep_one_upload(demo_id: int, source_path: Path) -> None:
     """Keep a single physical copy when two uploads contain the same demo.
 
     The raw-demo fingerprint may match a differently named or differently
-    compressed upload. Only copies stored in DEMOS_DIR by an upload are ever
-    deleted, never a file the user ingested from somewhere else.
+    compressed upload. Only copies made by the web layer are ever deleted, never
+    a file the user put in DEMOS_DIR or ingested from somewhere else.
     """
     registered = store.get_demo(demo_id)
     if registered is None:
         return
     registered_path = Path(registered.path).resolve()
-    demos_dir = config.DEMOS_DIR.resolve()
-    if registered_path == source_path or source_path.parent != demos_dir:
+    if registered_path == source_path or not _is_web_copy(source_path):
         return
-    registered_is_upload = (
-        registered.source == "upload" and registered_path.parent == demos_dir
+    registered_is_upload = registered.source == "upload" and _is_web_copy(
+        registered_path
     )
     current_is_compressed = source_path.suffix in {".zst", ".gz"}
     registered_is_compressed = registered_path.suffix in {".zst", ".gz"}
@@ -181,6 +188,13 @@ def _keep_one_upload(demo_id: int, source_path: Path) -> None:
             registered_path.unlink(missing_ok=True)
     elif registered_path.exists():
         source_path.unlink(missing_ok=True)
+
+
+def _is_web_copy(path: Path) -> bool:
+    """True for files named by storage.commit_content_addressed_upload."""
+    return path.parent == config.DEMOS_DIR.resolve() and bool(
+        re.fullmatch(r"[0-9a-f]{64}\.dem(\.zst|\.gz)?", path.name)
+    )
 
 
 def _ingest_demo(

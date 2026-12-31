@@ -93,7 +93,7 @@ def _run_ingest_job(job_id: str, demo_path: Path) -> None:
         ns = _load()
         demo_id, _result, stats = ns["ingest_demo"](
             demo_path,
-            source="upload",
+            web_upload=True,
             progress_fn=lambda event: _set_job_progress(job_id, event),
         )
         with _ingest_lock:

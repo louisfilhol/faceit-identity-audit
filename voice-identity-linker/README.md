@@ -133,7 +133,8 @@ Start the root web app with `./run.sh` and use the Voice Identity Linker tab.
 Uploads are streamed, content-addressed, deduplicated, and processed in a
 background job. The default 1 GiB upload limit and 5 GiB free-space floor can be
 adjusted in `.env`. Uploading a demo again starts a new job that skips the
-voices already stored.
+voices already stored. When two uploads contain the same match, one copy is kept
+in `data/demos/`; files you put there yourself are never deleted.
 
 ## Local data and retention
 

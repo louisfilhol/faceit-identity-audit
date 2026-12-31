@@ -12,6 +12,7 @@ from unittest.mock import patch
 import cli
 import config
 from core import pipeline, storage, store
+from typer.testing import CliRunner
 
 from tests.helpers import PipelineTestCase
 
@@ -102,24 +103,65 @@ class IngestArtifactsTest(PipelineTestCase):
         self.assertFalse(self.neighbour.exists())
         self.assertEqual(list(config.WAV_DIR.iterdir()), [])
 
-    def test_duplicate_upload_only_replaces_managed_copies(self):
+
+class DuplicateUploadTest(PipelineTestCase):
+    """Two files holding the same match; only copies made by the web may go."""
+
+    def setUp(self) -> None:
+        super().setUp()
         config.ensure_dirs()
-        original = self.root / "original.dem"
-        original.write_bytes(b"compressed match")
-        demo_id, _, _ = pipeline.ingest_demo(original, source="upload")
-        first = config.DEMOS_DIR / "first.dem"
-        first.write_bytes(b"compressed match")
-        second = config.DEMOS_DIR / "second.dem.gz"
-        second.write_bytes(self.source.read_bytes())
 
-        pipeline.ingest_demo(first, source="upload")
-        self.assertEqual(store.get_demo(demo_id).path, str(first))
-        pipeline.ingest_demo(second, source="upload")
+    def _file(self, path: Path) -> Path:
+        raw = b"the same match"
+        path.write_bytes(gzip.compress(raw) if path.suffix == ".gz" else raw)
+        return path
 
-        # One upload is kept, the compressed one; the user's own file stays.
-        self.assertEqual(store.get_demo(demo_id).path, str(second))
-        self.assertEqual(list(config.DEMOS_DIR.iterdir()), [second])
-        self.assertTrue(original.exists())
+    def _web_copy(self, digit: str, suffix: str) -> Path:
+        return self._file(config.DEMOS_DIR / f"{digit * 64}{suffix}")
+
+    def test_web_uploads_are_reduced_to_the_compressed_copy(self):
+        raw = self._web_copy("a", ".dem")
+        compressed = self._web_copy("b", ".dem.gz")
+        demo_id, _, _ = pipeline.ingest_demo(raw, web_upload=True)
+
+        pipeline.ingest_demo(compressed, web_upload=True)
+        self.assertEqual(store.get_demo(demo_id).path, str(compressed))
+        self._web_copy("a", ".dem")
+        pipeline.ingest_demo(raw, web_upload=True)
+
+        self.assertEqual(list(config.DEMOS_DIR.iterdir()), [compressed])
+
+    def test_cli_never_deletes_a_file_in_the_demos_directory(self):
+        self._web_copy("a", ".dem.gz")
+        self._web_copy("b", ".dem")
+        self._file(config.DEMOS_DIR / "my copy.dem")
+        for path in sorted(config.DEMOS_DIR.iterdir()):
+            result = CliRunner().invoke(
+                cli.app, ["ingest", str(path), "--source", "upload"]
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+
+        self.assertEqual(len(list(config.DEMOS_DIR.iterdir())), 3)
+
+    def test_web_upload_does_not_replace_a_file_the_user_ingested(self):
+        for name, source in (("own.dem", "upload"), ("c" * 64 + ".dem", "local")):
+            with self.subTest(source=source):
+                own = self._file(config.DEMOS_DIR / name)
+                pipeline.ingest_demo(own, source=source)
+                upload = self._web_copy("b", ".dem.gz")
+                demo_id, _, _ = pipeline.ingest_demo(upload, web_upload=True)
+
+                self.assertTrue(own.exists())
+                self.assertEqual(store.get_demo(demo_id).path, str(upload))
+                config.DB_PATH.unlink()
+
+    def test_a_source_outside_the_demos_directory_is_never_deleted(self):
+        pipeline.ingest_demo(self._web_copy("a", ".dem.gz"), web_upload=True)
+        outside = self._file(self.root / f"{'b' * 64}.dem")
+
+        pipeline.ingest_demo(outside, web_upload=True)
+
+        self.assertTrue(outside.exists())
 
 
 # Ingests a demo with fakes and hangs while embedding, until it is killed.
