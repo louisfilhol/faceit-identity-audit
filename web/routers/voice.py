@@ -28,9 +28,8 @@ log = logging.getLogger(__name__)
 _state = {"loaded": False, "error": None, "ns": None}
 
 
-# Ingest is intentionally serialized: the speech model is CPU/RAM-heavy and
-# SQLite is shared by the web process. The queue keeps the HTTP request short
-# while later uploads wait their turn.
+# Ingest is intentionally serialized: the speech model is CPU/RAM-heavy. The
+# queue keeps the HTTP request short while later uploads wait their turn.
 _ingest_jobs: dict[str, dict] = {}
 _ingest_queue: queue.Queue[tuple[str, Path]] = queue.Queue()
 _ingest_lock = threading.Lock()

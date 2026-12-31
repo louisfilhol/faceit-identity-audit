@@ -6,8 +6,9 @@ decoded back to numpy on read. For <10k embeddings, in-memory numpy cosine
 search is fast enough that we don't need FAISS/sqlite-vec — and it keeps the
 install light (important given disk constraints).
 
-A single in-memory index of all embeddings is built lazily so the linking
-queries run without re-decoding every row.
+Every operation opens its own short-lived connection, so threads never share
+one, and every write is a single transaction. Nothing is cached in memory:
+another process (the CLI next to the web server) can change the file at any time.
 """
 
 from __future__ import annotations
@@ -15,19 +16,24 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 import config
 import numpy as np
 
+from core.embedder import EmbeddingOutput
 from core.models import Demo, Embedding, Player
 
 log = logging.getLogger(__name__)
 
-_lock = threading.Lock()
-_conn: sqlite3.Connection | None = None
-_index_cache: dict[str, np.ndarray] | None = None  # steamid -> mean vec
+# How long an operation waits for another connection's write to finish.
+BUSY_TIMEOUT_SEC = 30.0
+
+_schema_lock = threading.Lock()
+_schema_ready: set[str] = set()  # database paths already created/migrated
 
 
 SCHEMA = """
@@ -88,70 +94,97 @@ def _migrate_schema(c: sqlite3.Connection) -> None:
             c.execute(f"ALTER TABLE embeddings ADD COLUMN {name} {declaration}")
 
 
-def get_conn() -> sqlite3.Connection:
-    global _conn
-    if _conn is not None:
-        return _conn
-    with _lock:
-        if _conn is None:
-            config.ensure_dirs()
-            c = sqlite3.connect(str(config.DB_PATH), check_same_thread=False)
-            c.row_factory = sqlite3.Row
-            c.executescript(SCHEMA)
+def _open() -> sqlite3.Connection:
+    # isolation_level=None: transactions are opened explicitly, see _transaction.
+    c = sqlite3.connect(
+        str(config.DB_PATH), timeout=BUSY_TIMEOUT_SEC, isolation_level=None
+    )
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _ensure_schema() -> None:
+    """Create or migrate the database the first time this process uses it."""
+    path = str(config.DB_PATH)
+    with _schema_lock:
+        if path in _schema_ready and config.DB_PATH.exists():
+            return
+        config.ensure_dirs()
+        c = _open()
+        try:
+            c.executescript("BEGIN IMMEDIATE;" + SCHEMA)
             _migrate_schema(c)
-            c.commit()
-            _conn = c
-    return _conn
+            c.execute("COMMIT")
+        finally:
+            c.close()
+        _schema_ready.add(path)
 
 
-def _invalidate_index() -> None:
-    global _index_cache
-    _index_cache = None
+@contextmanager
+def _connection() -> Iterator[sqlite3.Connection]:
+    """A connection for one operation, closed afterwards."""
+    _ensure_schema()
+    c = _open()
+    try:
+        yield c
+    finally:
+        c.close()
+
+
+@contextmanager
+def _transaction() -> Iterator[sqlite3.Connection]:
+    """All-or-nothing write: closing before COMMIT rolls everything back.
+
+    IMMEDIATE takes the write lock up front, so what the block reads cannot
+    change before it writes, and waiting writers queue on the busy timeout.
+    """
+    with _connection() as c:
+        c.execute("BEGIN IMMEDIATE")
+        yield c
+        c.execute("COMMIT")
 
 
 # --- Demos ------------------------------------------------------------------
 
 
 def add_demo(source: str, path: str, fingerprint: str | None = None) -> int:
-    c = get_conn()
-    if fingerprint:
+    with _transaction() as c:
+        if fingerprint:
+            existing = c.execute(
+                "SELECT id, path FROM demos WHERE fingerprint = ? ORDER BY id LIMIT 1",
+                (fingerprint,),
+            ).fetchone()
+            if existing:
+                # Retention may have removed an older generated/raw path. Point the
+                # canonical DB record at the live copy without creating duplicate
+                # evidence rows for the same raw demo fingerprint.
+                if not Path(existing["path"]).exists() and Path(path).exists():
+                    c.execute(
+                        "UPDATE demos SET source = ?, path = ? WHERE id = ?",
+                        (source, str(path), existing["id"]),
+                    )
+                return int(existing["id"])
         existing = c.execute(
-            "SELECT id, path FROM demos WHERE fingerprint = ? ORDER BY id LIMIT 1",
-            (fingerprint,),
+            "SELECT id, fingerprint FROM demos WHERE path = ? ORDER BY id LIMIT 1",
+            (str(path),),
         ).fetchone()
         if existing:
-            # Retention may have removed an older generated/raw path. Point the
-            # canonical DB record at the live copy without creating duplicate
-            # evidence rows for the same raw demo fingerprint.
-            if not Path(existing["path"]).exists() and Path(path).exists():
+            if fingerprint and not existing["fingerprint"]:
                 c.execute(
-                    "UPDATE demos SET source = ?, path = ? WHERE id = ?",
-                    (source, str(path), existing["id"]),
+                    "UPDATE demos SET fingerprint = ? WHERE id = ?",
+                    (fingerprint, existing["id"]),
                 )
-                c.commit()
             return int(existing["id"])
-    existing = c.execute(
-        "SELECT id, fingerprint FROM demos WHERE path = ? ORDER BY id LIMIT 1",
-        (str(path),),
-    ).fetchone()
-    if existing:
-        if fingerprint and not existing["fingerprint"]:
-            c.execute(
-                "UPDATE demos SET fingerprint = ? WHERE id = ?",
-                (fingerprint, existing["id"]),
-            )
-            c.commit()
-        return int(existing["id"])
-    cur = c.execute(
-        "INSERT INTO demos (source, path, fingerprint) VALUES (?, ?, ?)",
-        (source, str(path), fingerprint),
-    )
-    c.commit()
-    return int(cur.lastrowid)
+        cur = c.execute(
+            "INSERT INTO demos (source, path, fingerprint) VALUES (?, ?, ?)",
+            (source, str(path), fingerprint),
+        )
+        return int(cur.lastrowid)
 
 
 def get_demo(demo_id: int) -> Demo | None:
-    row = get_conn().execute("SELECT * FROM demos WHERE id = ?", (demo_id,)).fetchone()
+    with _connection() as c:
+        row = c.execute("SELECT * FROM demos WHERE id = ?", (demo_id,)).fetchone()
     if not row:
         return None
     return Demo(
@@ -165,11 +198,10 @@ def get_demo(demo_id: int) -> Demo | None:
 
 def demo_evidence_key(demo_id: int) -> str:
     """Stable key used to avoid counting duplicate demo evidence twice."""
-    row = (
-        get_conn()
-        .execute("SELECT fingerprint, path FROM demos WHERE id = ?", (demo_id,))
-        .fetchone()
-    )
+    with _connection() as c:
+        row = c.execute(
+            "SELECT fingerprint, path FROM demos WHERE id = ?", (demo_id,)
+        ).fetchone()
     if not row:
         return f"missing:{demo_id}"
     return row["fingerprint"] or row["path"] or f"demo:{demo_id}"
@@ -177,24 +209,22 @@ def demo_evidence_key(demo_id: int) -> str:
 
 def delete_empty_demos_for_path(path: str) -> int:
     """Remove failed-ingest records only when they own no embedding evidence."""
-    c = get_conn()
-    cursor = c.execute(
-        "DELETE FROM demos WHERE path = ? AND NOT EXISTS "
-        "(SELECT 1 FROM embeddings WHERE embeddings.demo_id = demos.id)",
-        (str(path),),
-    )
-    c.commit()
-    return cursor.rowcount
+    with _transaction() as c:
+        cursor = c.execute(
+            "DELETE FROM demos WHERE path = ? AND NOT EXISTS "
+            "(SELECT 1 FROM embeddings WHERE embeddings.demo_id = demos.id)",
+            (str(path),),
+        )
+        return cursor.rowcount
 
 
 def update_demo_path(demo_id: int, source: str, path: str) -> None:
     """Move a demo record to the preferred live/canonical retained artifact."""
-    c = get_conn()
-    c.execute(
-        "UPDATE demos SET source = ?, path = ? WHERE id = ?",
-        (source, str(path), demo_id),
-    )
-    c.commit()
+    with _transaction() as c:
+        c.execute(
+            "UPDATE demos SET source = ?, path = ? WHERE id = ?",
+            (source, str(path), demo_id),
+        )
 
 
 # --- Players ----------------------------------------------------------------
@@ -206,51 +236,52 @@ def upsert_player(
     consent: bool | None = None,
     notes: str | None = None,
 ) -> None:
-    c = get_conn()
-    # Preserve existing fields when not provided.
-    existing = c.execute(
-        "SELECT nickname, consent, notes FROM players WHERE steamid = ?",
-        (steamid,),
-    ).fetchone()
-    if existing:
-        nick = nickname if nickname is not None else existing["nickname"]
-        cons = int(consent) if consent is not None else existing["consent"]
-        nt = notes if notes is not None else existing["notes"]
-        c.execute(
-            "UPDATE players SET nickname=?, consent=?, notes=? WHERE steamid=?",
-            (nick, cons, nt, steamid),
-        )
-    else:
-        c.execute(
-            "INSERT INTO players (steamid, nickname, consent, notes) "
-            "VALUES (?, ?, ?, ?)",
-            (
-                steamid,
-                nickname,
-                int(consent) if consent is not None else 0,
-                notes,
-            ),
-        )
-    c.commit()
+    with _transaction() as c:
+        # Preserve existing fields when not provided.
+        existing = c.execute(
+            "SELECT nickname, consent, notes FROM players WHERE steamid = ?",
+            (steamid,),
+        ).fetchone()
+        if existing:
+            nick = nickname if nickname is not None else existing["nickname"]
+            cons = int(consent) if consent is not None else existing["consent"]
+            nt = notes if notes is not None else existing["notes"]
+            c.execute(
+                "UPDATE players SET nickname=?, consent=?, notes=? WHERE steamid=?",
+                (nick, cons, nt, steamid),
+            )
+        else:
+            c.execute(
+                "INSERT INTO players (steamid, nickname, consent, notes) "
+                "VALUES (?, ?, ?, ?)",
+                (
+                    steamid,
+                    nickname,
+                    int(consent) if consent is not None else 0,
+                    notes,
+                ),
+            )
 
 
 def set_consent(steamid: str, granted: bool, basis: str = "", note: str = "") -> None:
-    upsert_player(steamid, consent=granted)
-    if granted:
-        get_conn().execute(
-            "INSERT INTO consent_log (steamid, basis, note) VALUES (?, ?, ?)",
-            (steamid, basis, note),
+    with _transaction() as c:
+        c.execute(
+            "INSERT INTO players (steamid, consent) VALUES (?, ?) "
+            "ON CONFLICT (steamid) DO UPDATE SET consent = excluded.consent",
+            (steamid, int(granted)),
         )
-        get_conn().commit()
-    _invalidate_index()
+        if granted:
+            c.execute(
+                "INSERT INTO consent_log (steamid, basis, note) VALUES (?, ?, ?)",
+                (steamid, basis, note),
+            )
 
 
 def get_player(steamid: str) -> Player | None:
-    row = (
-        get_conn()
-        .execute("SELECT * FROM players WHERE steamid = ?", (steamid,))
-        .fetchone()
-    )
+    with _connection() as c:
+        row = c.execute(
+            "SELECT * FROM players WHERE steamid = ?", (steamid,)
+        ).fetchone()
     if not row:
         return None
     return Player(
@@ -262,7 +293,8 @@ def get_player(steamid: str) -> Player | None:
 
 
 def all_players() -> list[Player]:
-    rows = get_conn().execute("SELECT * FROM players ORDER BY nickname").fetchall()
+    with _connection() as c:
+        rows = c.execute("SELECT * FROM players ORDER BY nickname").fetchall()
     return [
         Player(
             steamid=r["steamid"],
@@ -277,7 +309,8 @@ def all_players() -> list[Player]:
 # --- Embeddings -------------------------------------------------------------
 
 
-def add_embedding(
+def _insert_embedding(
+    c: sqlite3.Connection,
     steamid: str,
     demo_id: int,
     vector: np.ndarray,
@@ -287,8 +320,6 @@ def add_embedding(
     raw_audio_sec: float = 0.0,
     speech_ratio: float = 1.0,
 ) -> int:
-    blob = vector.astype(np.float32).tobytes()
-    c = get_conn()
     cur = c.execute(
         "INSERT INTO embeddings "
         "(steamid, demo_id, vector, clip_count, audio_sec, preprocessing, "
@@ -296,7 +327,7 @@ def add_embedding(
         (
             steamid,
             demo_id,
-            blob,
+            vector.astype(np.float32).tobytes(),
             clip_count,
             audio_sec,
             preprocessing,
@@ -304,9 +335,36 @@ def add_embedding(
             speech_ratio,
         ),
     )
-    c.commit()
-    _invalidate_index()
     return int(cur.lastrowid)
+
+
+def add_embedding(steamid: str, demo_id: int, vector: np.ndarray, **metadata) -> int:
+    """Store one embedding; `metadata` is the optional columns of the row."""
+    with _transaction() as c:
+        return _insert_embedding(c, steamid, demo_id, vector, **metadata)
+
+
+def add_clip(steamid: str, demo_id: int, embedded: EmbeddingOutput) -> None:
+    """Store every window of one embedded clip, or none of them."""
+    with _transaction() as c:
+        for vector, chunk_sec in zip(
+            embedded.chunk_vectors, embedded.chunk_seconds, strict=True
+        ):
+            raw_chunk_sec = (
+                embedded.raw_seconds * chunk_sec / embedded.speech_seconds
+                if embedded.speech_seconds
+                else 0.0
+            )
+            _insert_embedding(
+                c,
+                steamid,
+                demo_id,
+                vector,
+                audio_sec=chunk_sec,
+                preprocessing=embedded.preprocessing,
+                raw_audio_sec=raw_chunk_sec,
+                speech_ratio=embedded.speech_ratio,
+            )
 
 
 def _row_to_emb(row: sqlite3.Row) -> Embedding:
@@ -326,42 +384,36 @@ def _row_to_emb(row: sqlite3.Row) -> Embedding:
 
 
 def embeddings_for(steamid: str) -> list[Embedding]:
-    rows = (
-        get_conn()
-        .execute(
+    with _connection() as c:
+        rows = c.execute(
             "SELECT * FROM embeddings WHERE steamid = ? ORDER BY created_at",
             (steamid,),
-        )
-        .fetchall()
-    )
+        ).fetchall()
     return [_row_to_emb(r) for r in rows]
 
 
 def embeddings_for_demo(demo_id: int) -> list[Embedding]:
-    rows = (
-        get_conn()
-        .execute("SELECT * FROM embeddings WHERE demo_id = ?", (demo_id,))
-        .fetchall()
-    )
+    with _connection() as c:
+        rows = c.execute(
+            "SELECT * FROM embeddings WHERE demo_id = ?", (demo_id,)
+        ).fetchall()
     return [_row_to_emb(r) for r in rows]
 
 
 def all_embeddings() -> list[Embedding]:
-    rows = get_conn().execute("SELECT * FROM embeddings ORDER BY created_at").fetchall()
+    with _connection() as c:
+        rows = c.execute("SELECT * FROM embeddings ORDER BY created_at").fetchall()
     return [_row_to_emb(r) for r in rows]
 
 
-# --- In-memory index --------------------------------------------------------
+# --- Mean voiceprints -------------------------------------------------------
 
 
-def _build_index() -> dict[str, np.ndarray]:
+def _mean_by_player(embeddings: list[Embedding]) -> dict[str, np.ndarray]:
     """Return {steamid: duration-weighted mean embedding}."""
-    global _index_cache
-    if _index_cache is not None:
-        return _index_cache
     sums: dict[str, np.ndarray] = {}
     weights: dict[str, float] = {}
-    for emb in all_embeddings():
+    for emb in embeddings:
         weight = max(emb.audio_sec, 0.001)
         if emb.steamid in sums:
             sums[emb.steamid] += emb.vector * weight
@@ -369,13 +421,12 @@ def _build_index() -> dict[str, np.ndarray]:
         else:
             sums[emb.steamid] = emb.vector.copy() * weight
             weights[emb.steamid] = weight
-    _index_cache = {sid: sums[sid] / weights[sid] for sid in sums}
-    return _index_cache
+    return {sid: sums[sid] / weights[sid] for sid in sums}
+
+
+def mean_vectors() -> dict[str, np.ndarray]:
+    return _mean_by_player(all_embeddings())
 
 
 def mean_vector(steamid: str) -> np.ndarray | None:
-    return _build_index().get(steamid)
-
-
-def reset_index() -> None:
-    _invalidate_index()
+    return _mean_by_player(embeddings_for(steamid)).get(steamid)

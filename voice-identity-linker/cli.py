@@ -170,24 +170,7 @@ def scan(
             item.demo_id == demo_id for item in store.embeddings_for(steamid)
         )
         if not already_stored:
-            for vector, chunk_sec in zip(
-                embedded.chunk_vectors, embedded.chunk_seconds, strict=True
-            ):
-                raw_chunk_sec = (
-                    embedded.raw_seconds * chunk_sec / embedded.speech_seconds
-                    if embedded.speech_seconds
-                    else 0.0
-                )
-                store.add_embedding(
-                    steamid=steamid,
-                    demo_id=demo_id,
-                    vector=vector,
-                    clip_count=1,
-                    audio_sec=chunk_sec,
-                    preprocessing=embedded.preprocessing,
-                    raw_audio_sec=raw_chunk_sec,
-                    speech_ratio=embedded.speech_ratio,
-                )
+            store.add_clip(steamid, demo_id, embedded)
 
     ref_name = ref_player.nickname if ref_player else ref
     console.print()

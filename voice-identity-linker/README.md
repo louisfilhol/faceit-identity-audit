@@ -143,7 +143,7 @@ scores on an authorized local pair set.
 | `core/extractor.py` | Verified `csgove` wrapper and filename parsing |
 | `core/audio.py` | Decode, mono/16 kHz conversion, and optional VAD |
 | `core/embedder.py` | Lazy CPU ECAPA loading and bounded windows |
-| `core/store.py` | SQLite schema, migrations, consent log, and vector index |
+| `core/store.py` | SQLite schema, migrations, transactions, and consent log |
 | `core/linking.py` | Evidence aggregation, matching, clustering, and consent gate |
 | `core/pipeline.py` | Extraction/embedding/storage orchestration and cleanup |
 | `eval/` | Reviewable manifests and local threshold analysis |

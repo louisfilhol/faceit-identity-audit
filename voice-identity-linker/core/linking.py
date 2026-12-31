@@ -196,9 +196,8 @@ def find_matches(
 ) -> list[MatchResult]:
     """Top-k nearest embeddings to `query_vector` by cosine similarity."""
     threshold = config.DEFAULT_THRESHOLD if threshold is None else threshold
-    idx = store._build_index()  # steamid -> mean vec
     results: list[MatchResult] = []
-    for sid, vec in idx.items():
+    for sid, vec in store.mean_vectors().items():
         if exclude and sid == exclude:
             continue
         player = store.get_player(sid)

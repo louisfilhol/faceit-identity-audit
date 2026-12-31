@@ -337,24 +337,7 @@ def _ingest_demo(
 
         try:
             embedded = embedder.embed_file_detailed(clip.path)
-            for vector, chunk_sec in zip(
-                embedded.chunk_vectors, embedded.chunk_seconds, strict=True
-            ):
-                raw_chunk_sec = (
-                    embedded.raw_seconds * chunk_sec / embedded.speech_seconds
-                    if embedded.speech_seconds
-                    else 0.0
-                )
-                store.add_embedding(
-                    steamid=clip.steamid,
-                    demo_id=demo_id,
-                    vector=vector,
-                    clip_count=1,
-                    audio_sec=chunk_sec,
-                    preprocessing=embedded.preprocessing,
-                    raw_audio_sec=raw_chunk_sec,
-                    speech_ratio=embedded.speech_ratio,
-                )
+            store.add_clip(clip.steamid, demo_id, embedded)
             log.info(
                 "embedded %s (%.1fs speech, %.0f%% retained by %s)",
                 clip.nickname or clip.steamid,

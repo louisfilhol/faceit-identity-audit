@@ -138,7 +138,7 @@ class ConsentGateTests(unittest.TestCase):
         self.addCleanup(importlib.reload, linking.config)
         with (
             patch.dict(os.environ, {"INVESTIGATIVE_MODE": "1"}),
-            patch.object(linking.store, "_build_index", return_value=index),
+            patch.object(linking.store, "mean_vectors", return_value=index),
             patch.object(linking.store, "get_player", side_effect=players.get),
             patch.object(linking.store, "embeddings_for", return_value=[]),
         ):
