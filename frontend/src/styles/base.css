@@ -321,7 +321,7 @@ main > section {
 }
 
 /* Chrome focuses a part inside the date field, which has no ring of its own. */
-.field input[type="date"]:focus {
+.field input[type="date"]:focus-within {
   outline: 3px solid var(--text);
   outline-offset: 3px;
 }
