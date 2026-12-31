@@ -280,3 +280,89 @@ def test_malformed_webhook_neither_raises_nor_reaches_the_log(
     assert fm.send_discord("discord.invalid/hook/secret-token", "hello") is False
     assert "not a valid URL" in caplog.text
     assert "secret-token" not in caplog.text
+
+
+# --------------------------------------------------------------------------- #
+# Configuration and command line
+# --------------------------------------------------------------------------- #
+
+
+def save_config(**config: object) -> None:
+    fm.CONFIG_PATH.write_text(json.dumps(config), encoding="utf-8")
+
+
+def run_cli(monkeypatch: pytest.MonkeyPatch, *args: str) -> int:
+    monkeypatch.setattr(sys, "argv", ["faceit_friends.py", *args])
+    return fm.main()
+
+
+def test_config_without_accounts_raises_a_normal_exception() -> None:
+    save_config(accounts=[])
+    with pytest.raises(fm.ConfigError, match="config.json has no accounts"):
+        fm.load_config()
+    assert issubclass(fm.ConfigError, Exception)
+
+
+def test_cli_exits_cleanly_without_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
+    save_config(accounts=[])
+    assert run_cli(monkeypatch) == 1
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({}, ""),
+        ({"discord_webhook": None}, ""),
+        ({"discord_webhook": f" {WEBHOOK} "}, WEBHOOK),
+        (json.loads(fm.CONFIG_EXAMPLE_PATH.read_text(encoding="utf-8")), ""),
+    ],
+)
+def test_example_webhook_counts_as_not_configured(config: dict, expected: str) -> None:
+    assert fm.configured_webhook(config) == expected
+
+
+def test_cli_checks_reports_failures_and_reseeds(
+    monkeypatch: pytest.MonkeyPatch, alerts: list[str]
+) -> None:
+    save_config(
+        discord_webhook=WEBHOOK,
+        accounts=[{"faceit": "ExamplePlayer"}, {"guid": GUID_B, "label": "second"}],
+    )
+    friends = {GUID_A: [ALPHA], GUID_B: [BRAVO]}
+    monkeypatch.setattr(fm, "resolve_payload", lambda _nickname: {"id": GUID_A})
+    monkeypatch.setattr(fm, "fetch_all_friends", lambda guid: friends[guid])
+
+    assert run_cli(monkeypatch) == 0
+    saved = json.loads(fm.CONFIG_PATH.read_text(encoding="utf-8"))
+    assert saved["accounts"][0]["guid"] == GUID_A
+    assert stored(GUID_A)[0] == ["friend-a"]
+    assert alerts == []
+
+    def second_account_fails(guid: str) -> list[dict]:
+        if guid == GUID_B:
+            raise fm.ApiError(503, "unavailable")
+        return [ALPHA, BRAVO]
+
+    monkeypatch.setattr(fm, "fetch_all_friends", second_account_fails)
+    assert run_cli(monkeypatch) == 1
+    assert stored(GUID_A) == (["friend-a", "friend-b"], [("added", "friend-b")])
+    assert stored(GUID_B)[0] == ["friend-b"]
+    assert len(alerts) == 2
+
+    monkeypatch.setattr(fm, "fetch_all_friends", lambda _guid: [])
+    assert run_cli(monkeypatch, "--reseed") == 0
+    assert stored(GUID_A) == ([], [("added", "friend-b")])
+    assert len(alerts) == 2
+
+
+def test_cli_skips_accounts_it_cannot_resolve(
+    monkeypatch: pytest.MonkeyPatch, alerts: list[str]
+) -> None:
+    def unknown(_nickname: str) -> dict:
+        raise fm.ApiError(404, "not found")
+
+    save_config(discord_webhook=WEBHOOK, accounts=[{"faceit": "Nobody"}])
+    monkeypatch.setattr(fm, "resolve_payload", unknown)
+    assert run_cli(monkeypatch) == 1
+    assert "skipped" in alerts[0]
+    assert not fm.DB_PATH.exists()

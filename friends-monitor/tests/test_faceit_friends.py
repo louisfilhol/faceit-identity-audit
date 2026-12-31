@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import sys
@@ -212,14 +213,16 @@ class WebCheckTests(unittest.TestCase):
     def test_fetch_failure_is_reported_as_failed_account(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "web.db"
+            config_path = Path(temp_dir) / "config.json"
             cfg = {
                 "discord_webhook": "",
                 "discord_ping": "",
                 "accounts": [{"guid": ACCOUNT_ID, "label": "test"}],
             }
+            config_path.write_text(json.dumps(cfg), encoding="utf-8")
             with (
                 patch.object(fm, "DB_PATH", db_path),
-                patch.object(friends_router, "_read_config", return_value=cfg),
+                patch.object(friends_router, "CONFIG_PATH", config_path),
                 patch.object(
                     fm,
                     "fetch_all_friends",

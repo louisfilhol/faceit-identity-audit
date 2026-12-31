@@ -56,6 +56,7 @@ CONFIG_PATH = BASE_DIR / "config.json"
 CONFIG_EXAMPLE_PATH = BASE_DIR / "config.example.json"
 DB_PATH = BASE_DIR / "faceit.db"
 LOG_PATH = BASE_DIR / "events.log"
+WEBHOOK_PLACEHOLDER = "PASTE_YOUR_WEBHOOK_HERE"  # as in config.example.json
 
 API_BASE = "https://www.faceit.com/api/friends/v1/users"
 NICKNAME_API = "https://www.faceit.com/api/users/v1/nicknames"
@@ -598,12 +599,22 @@ def process_account(
 # --------------------------------------------------------------------------- #
 
 
+class ConfigError(Exception):
+    """Raised when the configuration does not allow a check to run."""
+
+
+def configured_webhook(cfg: dict) -> str:
+    """Return the Discord webhook, or "" when unset or still the example's."""
+    webhook = (cfg.get("discord_webhook") or "").strip()
+    return "" if WEBHOOK_PLACEHOLDER in webhook else webhook
+
+
 def load_config() -> tuple[dict, Path]:
     path = CONFIG_PATH if CONFIG_PATH.exists() else CONFIG_EXAMPLE_PATH
     with path.open("r", encoding="utf-8") as f:
         cfg = json.load(f)
     if not cfg.get("accounts"):
-        raise SystemExit(f"{path.name} has no accounts")
+        raise ConfigError(f"{path.name} has no accounts")
     return cfg, path
 
 
@@ -656,8 +667,12 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    cfg, cfg_path = load_config()
-    webhook = cfg.get("discord_webhook", "")
+    try:
+        cfg, cfg_path = load_config()
+    except ConfigError as e:
+        log.error("%s", e)
+        return 1
+    webhook = configured_webhook(cfg)
     ping = cfg.get("discord_ping", "").strip()
     if not webhook:
         log.warning("No discord_webhook in config — alerts disabled.")
