@@ -489,11 +489,10 @@ async def stop_scheduler() -> None:
     global _scheduler_event, _scheduler_loop, _scheduler_task
     with _scheduler_lock:
         task = _scheduler_task
-        event = _scheduler_event
     if not task:
         return
-    if event:
-        event.set()
+    # Do not set the event first: on Python 3.11, asyncio.wait_for ignores a
+    # cancellation that arrives together with its result, and this would hang.
     task.cancel()
     try:
         await task
