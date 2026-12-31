@@ -14,5 +14,5 @@ Describe the change and why it is needed.
 - [ ] I used only synthetic or consented fixtures.
 - [ ] I did not add credentials, webhooks, demos, voices, databases, logs,
       local paths, or real player identifiers.
-- [ ] I reviewed consent, retention, disk, and network implications.
+- [ ] I reviewed opt-out, retention, disk, and network implications.
 - [ ] New dependencies and downloaded binaries have compatible licenses.

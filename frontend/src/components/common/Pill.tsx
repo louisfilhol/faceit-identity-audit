@@ -3,16 +3,7 @@ import type { ReactNode } from "react";
 
 export type PillTone = "" | "subtle" | "green" | "red" | "amber" | "blue";
 export type TagTone =
-  | "added"
-  | "removed"
-  | "green"
-  | "red"
-  | "warn"
-  | "ok"
-  | "skip"
-  | "err"
-  | "consent-y"
-  | "consent-n";
+  "added" | "removed" | "green" | "red" | "warn" | "ok" | "skip" | "err";
 
 export function Pill({
   tone = "",

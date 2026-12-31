@@ -9,7 +9,7 @@ you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
   webhooks, account exports, or other personal data.
 - Report security and privacy issues through [SECURITY.md](SECURITY.md), not a
   public issue.
-- Keep changes focused and preserve the consent, retention, upload-size, and
+- Keep changes focused and preserve the opt-out, retention, upload-size, and
   free-disk safeguards.
 
 ## Development workflow
