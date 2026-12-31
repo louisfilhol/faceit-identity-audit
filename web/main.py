@@ -6,7 +6,6 @@ both sub-projects:
 
   * friends-monitor          -> /api/friends/*
   * voice-identity-linker    -> /api/voice/*
-  * faceit demo sync         -> /api/faceit/*
 
 The two sub-projects are imported directly (their source dirs are added to
 sys.path) so we reuse their logic instead of shelling out.
@@ -43,7 +42,7 @@ for _d in (VOICE_DIR, FRIENDS_DIR):
         sys.path.insert(0, str(_d))
 
 from web import __version__  # noqa: E402
-from web.routers import faceit, friends, voice  # noqa: E402
+from web.routers import friends, voice  # noqa: E402
 
 
 @asynccontextmanager
@@ -89,7 +88,6 @@ else:
 
 app.include_router(friends.router, prefix="/api/friends")
 app.include_router(voice.router, prefix="/api/voice")
-app.include_router(faceit.router, prefix="/api/faceit")
 
 
 @app.get("/")

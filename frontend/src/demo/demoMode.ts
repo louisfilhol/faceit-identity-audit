@@ -52,15 +52,6 @@ export function demoResponse(path: string, method: string): Response | null {
         status_url: "/api/voice/ingest/demo-job",
       });
     }
-    if (path === "/api/faceit/login") {
-      return jsonResponse({
-        ok: true,
-        detail: "no browser is opened in demo mode",
-      });
-    }
-    if (path === "/api/faceit/sync") {
-      return jsonResponse({ started: true });
-    }
     return jsonResponse({ ok: true });
   }
 
@@ -124,8 +115,5 @@ export function demoResponse(path: string, method: string): Response | null {
   }
   const cluster = path.match(/^\/api\/voice\/demo\/(\d+)\/cluster$/);
   if (cluster) return jsonResponse(fx.demoCluster);
-  if (path === "/api/faceit/status") return jsonResponse(fx.demoFaceitStatus);
-  if (path === "/api/faceit/sync/status")
-    return jsonResponse(fx.demoSyncStatus);
   return null;
 }

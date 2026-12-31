@@ -200,34 +200,6 @@ export const fixtures = {
             }
           : null,
       "/api/voice/players": { body: this.players },
-      "/api/faceit/status": {
-        body: {
-          accounts: [],
-          cdp_configured: false,
-          headless_default: false,
-          profile_exists: false,
-          demos_dir: "/tmp/demos",
-          playwright_installed: false,
-          job: {
-            running: false,
-            started: null,
-            finished: null,
-            log: [],
-            result: null,
-            error: null,
-          },
-        },
-      },
-      "/api/faceit/sync/status": {
-        body: {
-          running: false,
-          started: null,
-          finished: null,
-          log: [],
-          result: null,
-          error: null,
-        },
-      },
     };
   },
 };

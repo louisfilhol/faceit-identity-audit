@@ -21,10 +21,6 @@ export const queryKeys = {
       ["voice", "ingest-job", jobId ?? "none"] as const,
     cluster: (demoId: number) => ["voice", "cluster", demoId] as const,
   },
-  faceit: {
-    status: ["faceit", "status"] as const,
-    syncStatus: ["faceit", "sync-status"] as const,
-  },
 } as const;
 
 /** Terminal ingest statuses — polling must stop once reached. */

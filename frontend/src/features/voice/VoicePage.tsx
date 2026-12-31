@@ -8,7 +8,6 @@ import { ClusterCard } from "./ClusterCard";
 import { IngestCard } from "./IngestCard";
 import { MatchCard, MatchResults } from "./MatchCard";
 import { PlayersCard } from "./PlayersCard";
-import { SyncCard } from "./SyncCard";
 import { VerifyCard } from "./VerifyCard";
 
 export function VoicePage() {
@@ -74,7 +73,6 @@ export function VoicePage() {
             <IngestCard onIngested={() => setMatchResults(null)} />
             {demos.length ? <ClusterCard /> : null}
           </div>
-          <SyncCard />
         </div>
       </details>
 

@@ -45,10 +45,6 @@ describe("demo fixture coverage", () => {
     ["POST", "/api/voice/verify"],
     ["POST", "/api/voice/match"],
     ["GET", "/api/voice/demo/1/cluster"],
-    ["GET", "/api/faceit/status"],
-    ["GET", "/api/faceit/sync/status"],
-    ["POST", "/api/faceit/login"],
-    ["POST", "/api/faceit/sync"],
   ] as const;
 
   it.each(covered)("%s %s is answered by a fixture", (method, path) => {
