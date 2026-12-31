@@ -11,7 +11,7 @@ def _get(path: str) -> httpx.Response:
     async def request() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://testserver"
+            transport=transport, base_url="http://127.0.0.1"
         ) as client:
             return await client.get(path)
 
