@@ -6,7 +6,7 @@ you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 ## Before opening a change
 
 - Use only synthetic or consented test data. Never attach demos, voiceprints,
-  browser profiles, webhooks, account exports, or other personal data.
+  webhooks, account exports, or other personal data.
 - Report security and privacy issues through [SECURITY.md](SECURITY.md), not a
   public issue.
 - Keep changes focused and preserve the consent, retention, upload-size, and
@@ -15,7 +15,7 @@ you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 ## Development workflow
 
 ```bash
-./setup.sh --dev --skip-browser
+./setup.sh --dev
 ./.venv/bin/ruff check .
 ./.venv/bin/ruff format --check .
 ./.venv/bin/pytest

@@ -4,7 +4,6 @@
 
 fastapi==0.141.1
 numpy==2.2.6
-playwright==1.62.0
 python-dotenv==1.2.2
 python-multipart==0.0.32
 rich==15.0.0

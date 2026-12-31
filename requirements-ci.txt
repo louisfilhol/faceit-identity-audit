@@ -1,4 +1,4 @@
-# Lightweight, pinned test/lint environment: no torch, models, or browser.
+# Lightweight, pinned test/lint environment: no torch or models.
 fastapi==0.141.1
 httpx==0.28.1
 numpy==2.2.6
