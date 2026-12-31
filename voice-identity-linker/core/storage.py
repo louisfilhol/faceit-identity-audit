@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import fcntl
+import logging
+import math
 import os
 import shutil
 import tempfile
@@ -11,10 +13,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from core.setup_check import UserError
+
+log = logging.getLogger(__name__)
+
 WORKDIR_PREFIX = ".ingest-"
 
 
-class InsufficientStorageError(RuntimeError):
+class InsufficientStorageError(UserError):
     """Raised when an operation would cross the configured free-space floor."""
 
 
@@ -34,9 +40,13 @@ def require_free_space(
     free = free_bytes(path)
     required = max(0, int(minimum_free_bytes)) + max(0, int(incoming_bytes))
     if free < required:
+        log.warning(
+            "only %d bytes free; %d required (%d byte reserve)",
+            *(free, required, minimum_free_bytes),
+        )
+        to_free = math.ceil((required - free) / 1024**3)
         raise InsufficientStorageError(
-            f"only {free} bytes free; {required} bytes required "
-            f"({minimum_free_bytes} byte reserve)"
+            f"Not enough disk space: free up about {to_free} GB, then try again."
         )
     return free
 

@@ -386,7 +386,9 @@ def opt_out(steamid: str) -> int:
     deleted. What remains is the SteamID on the exclusion list and its date.
     """
     if not re.fullmatch(r"7656[0-9]{13}", steamid):
-        raise ValueError(f"{steamid!r} is not a SteamID64 (17 digits, 7656...)")
+        raise ValueError(
+            "This is not a valid SteamID64: it has 17 digits and starts with 7656."
+        )
     with _transaction() as c:
         c.execute("INSERT OR IGNORE INTO opted_out (steamid) VALUES (?)", (steamid,))
         deleted = c.execute(

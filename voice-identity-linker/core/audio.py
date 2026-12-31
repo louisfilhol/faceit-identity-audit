@@ -20,6 +20,8 @@ from pathlib import Path
 import config
 import numpy as np
 
+from core.setup_check import NOT_INSTALLED, UserError
+
 log = logging.getLogger(__name__)
 
 # A stored clip is at most 10 s long; MP3 adds a little silence at both ends.
@@ -92,10 +94,7 @@ def _load_vad_model():
     try:
         from silero_vad import load_silero_vad
     except ImportError as e:
-        raise RuntimeError(
-            "VAD_ENABLED=1 but silero-vad is not installed; reinstall "
-            "voice-identity-linker/requirements.txt or set VAD_ENABLED=0"
-        ) from e
+        raise UserError(NOT_INSTALLED) from e
     _vad_model = load_silero_vad()
     return _vad_model
 
@@ -125,10 +124,7 @@ def prepare_speech(
     try:
         from silero_vad import get_speech_timestamps
     except ImportError as e:
-        raise RuntimeError(
-            "VAD_ENABLED=1 but silero-vad is not installed; reinstall "
-            "voice-identity-linker/requirements.txt or set VAD_ENABLED=0"
-        ) from e
+        raise UserError(NOT_INSTALLED) from e
 
     with _vad_lock:
         model = _load_vad_model()
@@ -264,7 +260,11 @@ def enough_speech(seconds: float) -> tuple[bool, str]:
     Between MIN and WARN we keep but warn.
     """
     if seconds < config.MIN_CLIP_SEC:
-        return False, f"too short ({seconds:.1f}s < {config.MIN_CLIP_SEC}s)"
+        # Rounded down, so that 1.99 s does not read as "2.0 s, at least 2 s".
+        return False, (
+            f"Not enough speech: {int(seconds * 10) / 10} s, "
+            f"at least {config.MIN_CLIP_SEC:g} s are needed."
+        )
     if seconds < config.WARN_CLIP_SEC:
         return True, f"short ({seconds:.1f}s < {config.WARN_CLIP_SEC}s warn)"
     return True, "ok"

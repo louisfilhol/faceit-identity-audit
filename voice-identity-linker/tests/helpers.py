@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Shared test setup: private data directories and a pipeline without a model."""
 
+import logging
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,9 @@ class TempDataTestCase(unittest.TestCase):
     """Redirect every data path to a temporary directory."""
 
     def setUp(self) -> None:
+        # The friends-monitor tests disable logging for the whole test run.
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.NOTSET)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)

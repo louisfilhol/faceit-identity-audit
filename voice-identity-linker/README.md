@@ -61,7 +61,7 @@ report final performance on held-out speakers.
 
 - Linux x86_64.
 - Python 3.11–3.12 for the unified install.
-- `curl`, `unzip`, and `ffmpeg`/`ffprobe` on `PATH`.
+- `curl`, `unzip`, `ffmpeg`, and `zstd` (FACEIT demos are `.dem.zst`) on `PATH`.
 - About 2–3 GB free for the CPU environment, extractor, and model;
   keep at least 5 GiB free for demo extraction.
 - 4 GiB RAM minimum; 8 GiB recommended for long recordings.
@@ -112,8 +112,8 @@ Run commands from this directory with the root interpreter:
 ../.venv/bin/python cli.py opt-in <steamid>
 ```
 
-`ingest` exits with an error when voices were found but none could be embedded,
-for example because the model is missing. A demo where everyone was skipped is a
+`ingest` exits with an error when the demo cannot be read, contains no voices, or
+when none of its voices could be embedded, for example because the model is missing. A demo where everyone was skipped is a
 normal result.
 
 ## Who is processed, and how to opt someone out
@@ -226,6 +226,7 @@ scores on an authorized local pair set.
 | `core/extractor.py` | Verified `csgove` wrapper and filename parsing |
 | `core/audio.py` | Decode, mono/16 kHz conversion, and optional VAD |
 | `core/embedder.py` | Lazy CPU ECAPA loading and bounded windows |
+| `core/setup_check.py` | What is missing on this machine, and user errors |
 | `core/store.py` | SQLite schema, migrations, transactions, and opt-out |
 | `core/compare.py` | Comparison of two players chosen in two demos |
 | `core/decision_limits.py` | Limits between same, unclear, and different |
@@ -234,6 +235,11 @@ scores on an authorized local pair set.
 | `eval/` | Reviewable manifests and local threshold analysis |
 
 ## Troubleshooting
+
+The web app shows one plain sentence per problem; the technical cause is in the
+server log. `GET /api/health` returns `voice_problem`, a sentence when something
+is missing on this machine (Python packages, `csgove`, `ffmpeg`, `zstd`) and
+`null` otherwise. Uploads are refused with the same sentence.
 
 - **Model unavailable/offline error:** run once with `HF_HUB_OFFLINE=0` or use
   `PREDOWNLOAD_MODEL=1 ./setup.sh` at the repository root.

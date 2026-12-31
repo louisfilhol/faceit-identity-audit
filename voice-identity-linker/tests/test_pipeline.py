@@ -31,14 +31,16 @@ class IngestOutcomeTest(PipelineTestCase):
 
         self.embed = embed
 
-    def test_total_failure_raises_with_the_cause(self):
+    def test_total_failure_raises_and_logs_the_cause(self):
         self.voices = {"one": 10.0, "two": 10.0, "short": 0.5}
         self.embed_with(OSError("model not found"))
 
-        with self.assertRaisesRegex(
-            pipeline.EmbeddingFailedError, r"2 failed.*model not found"
+        with (
+            self.assertLogs("core.pipeline", "ERROR") as logs,
+            self.assertRaisesRegex(pipeline.EmbeddingFailedError, "None of the voices"),
         ):
             self.ingest()
+        self.assertIn("model not found", logs.output[0])
 
         self.assertIsNone(store.get_demo(1))
 
