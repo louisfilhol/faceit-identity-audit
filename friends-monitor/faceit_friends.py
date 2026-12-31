@@ -398,6 +398,46 @@ def db_connect() -> sqlite3.Connection:
             account_id  TEXT PRIMARY KEY,
             seeded_at   TEXT NOT NULL
         );
+        -- Result of the latest check. last_checked is the last success.
+        CREATE TABLE IF NOT EXISTS account_check (
+            account_id   TEXT PRIMARY KEY,
+            last_checked TEXT,
+            error        TEXT
+        );
+        -- Ban cases, see ban_cases.py.
+        CREATE TABLE IF NOT EXISTS ban_case (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            banned_id    TEXT NOT NULL,
+            since        TEXT NOT NULL,   -- day of the ban, YYYY-MM-DD
+            last_checked TEXT
+        );
+        CREATE TABLE IF NOT EXISTS case_watched (
+            case_id     INTEGER NOT NULL,
+            account_id  TEXT NOT NULL,
+            PRIMARY KEY (case_id, account_id)
+        );
+        CREATE TABLE IF NOT EXISTS case_old_friend (
+            case_id     INTEGER NOT NULL,
+            friend_id   TEXT NOT NULL,
+            PRIMARY KEY (case_id, friend_id)
+        );
+        CREATE TABLE IF NOT EXISTS case_suspect (
+            case_id          INTEGER NOT NULL,
+            friend_id        TEXT NOT NULL,
+            dismissed        INTEGER NOT NULL DEFAULT 0,
+            alerted_strength INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (case_id, friend_id)
+        );
+        -- Public profiles already looked up. looked_up_at is NULL when only the
+        -- nickname is known, from a friend list.
+        CREATE TABLE IF NOT EXISTS player (
+            guid         TEXT PRIMARY KEY,
+            nickname     TEXT,
+            avatar       TEXT,
+            steamid      TEXT,
+            created_at   TEXT,
+            looked_up_at TEXT
+        );
         CREATE INDEX IF NOT EXISTS idx_event_ts ON event(ts);
         """
     )
@@ -529,6 +569,19 @@ def mark_seeded(conn: sqlite3.Connection, account_id: str) -> str:
     return seeded_at
 
 
+def record_check(
+    conn: sqlite3.Connection, account_id: str, error: str | None = None
+) -> None:
+    """Remember when an account was last read, or why it could not be."""
+    conn.execute(
+        "INSERT INTO account_check (account_id, last_checked, error) VALUES (?, ?, ?) "
+        "ON CONFLICT(account_id) DO UPDATE SET "
+        "last_checked = COALESCE(excluded.last_checked, account_check.last_checked), "
+        "error = excluded.error",
+        (account_id, None if error else _now_iso(), error),
+    )
+
+
 def record_event(
     conn: sqlite3.Connection,
     account_id: str,
@@ -585,6 +638,8 @@ def process_account(
         current_list = fetch_all_friends(guid)
     except ApiError as e:
         log.error("[%s] fetch failed: %s", label, e)
+        with conn:
+            record_check(conn, guid, explain_error(e))
         alert(f"⚠️ **{label}** fetch failed: {e}")
         raise
 
@@ -600,6 +655,7 @@ def process_account(
         # still seeded and the next real addition will be detected correctly.
         is_seed = get_seeded_at(conn, guid) is None
         replace_snapshot(conn, guid, current_list)
+        record_check(conn, guid)
         if is_seed:
             # Seed rows establish the baseline; they are not add/remove events.
             mark_seeded(conn, guid)
