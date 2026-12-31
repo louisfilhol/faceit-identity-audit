@@ -5,24 +5,41 @@
 [![Python 3.11–3.12](https://img.shields.io/badge/python-3.11%E2%80%933.12-3776AB.svg)](pyproject.toml)
 [![React 19 + TypeScript](https://img.shields.io/badge/frontend-React%2019%20%C2%B7%20TypeScript%20%C2%B7%20Vite-61dafb.svg)](frontend)
 
-**Are two CS2 accounts used by the same player? Review the evidence, not a verdict.**
+**Two players, two CS2 matches: is it the same voice?**
 
-This local dashboard tracks changes in public FACEIT friend lists and compares
-voices extracted from CS2 match demos. It answers `same`, `different`, or
-`inconclusive`, shows why, and never claims proof.
+Add two match recordings, pick a player in each, and get an answer in plain
+words, with both voices to listen to. When someone gets banned, the app also
+finds the new accounts their friends are adding, so you know whose voice to
+compare. Everything runs on your own computer, and a result is a lead, never
+proof.
 
 ### [▶ Try the live demo](https://louisfilhol.github.io/faceit-identity-audit/)
 
-It runs in your browser with invented data. There is nothing to install.
+It runs in your browser with invented players and real voices from a public
+dataset. There is nothing to install.
 
-![Voice comparison: a similarity of 0.520 is reported as "Not enough evidence", with the reasons listed](docs/screenshots/voice-comparison.png)
+![The answer screen: "Very similar voices. This is probably the same person", a scale from different to same voice, and two clips to play](docs/screenshots/compare-voices.png)
 
 <details>
-<summary>Friend activity: how many friends two accounts share over time</summary>
+<summary>Finding the new account of a banned player</summary>
 
-![Friend activity: two accounts go from one to four shared friends in three weeks](docs/screenshots/friend-activity.png)
+![A case with three accounts to check. The first was added by 3 of the 5 people watched and created 2 days after the ban](docs/screenshots/banned-player.png)
 
 </details>
+
+## How reliable is it?
+
+I measured it on 40 people from a public speech dataset, made to sound like voice
+chat, with limits chosen on 40 other people:
+
+| Speech from each player | Strangers called the same person | Same person called different | No answer, same person |
+|---|---|---|---|
+| 3 s | 0.1% | 2.9% | 34% |
+| 10 s | 0.1% | 0.2% | 11% |
+| 30 s | under 0.1% | 0.1% | 10% |
+
+These are audiobook readers, **not real CS2 voices**, so expect real matches to be
+harder. [Method, intervals and limits](voice-identity-linker/eval/RESULTS.md).
 
 ## What it demonstrates
 
@@ -30,8 +47,8 @@ It runs in your browser with invented data. There is nothing to install.
   SQLite persistence, background ingestion jobs, local configuration, and a
   production build served by one process.
 - **Applied ML integration:** CS2 voice extraction, optional VAD, SpeechBrain
-  speaker embeddings, similarity search, and conservative `same`, `different`,
-  or `inconclusive` results.
+  speaker embeddings, similarity search, and decision limits chosen on some
+  speakers and tested on others.
 - **Engineering for reliability and privacy:** automated tests and CI, bounded
   uploads, local-first storage, per-player voice opt-out, synthetic demo data, and
   checks that prevent credentials or private artifacts from entering Git.
@@ -46,10 +63,10 @@ It runs in your browser with invented data. There is nothing to install.
 
 ## Design decisions
 
-- **Say "inconclusive" rather than guess.** A definitive answer needs at least
-  two demos per player, a score outside an uncertainty band, and agreement
-  between demo pairs
-  ([`linking.py`](voice-identity-linker/core/linking.py)).
+- **Say "we can't tell" rather than accuse.** A wrong "same person" harms someone,
+  so its limit is the strictest one. The usual cutoff for this model would have
+  matched 12% of strangers in loud noise; the measured limits match 0.4%
+  ([`decision_limits.py`](voice-identity-linker/core/decision_limits.py)).
 - **One demo pair, one vote.** A long match produces many more voice samples than
   a short one. Scores are grouped by demo pair first, so a single recording
   cannot dominate the result.
@@ -71,17 +88,17 @@ flowchart LR
   diff --> frienddb[(Friends<br/>SQLite)]
   voicedb --> api[FastAPI]
   frienddb --> api
-  api --> ui[React<br/>dashboard]
+  api --> ui[React<br/>interface]
 ```
 
 | Component | What it does | Data and network behavior |
 |---|---|---|
-| Web UI (React + TypeScript) | Dashboard, configuration, scheduled checks, history, demo ingestion, and voice comparison | Binds to `127.0.0.1` by default; stores data locally |
-| Friends monitor | Diffs public friends lists and optionally posts Discord alerts | Calls public FACEIT endpoints; stores SQLite snapshots and a local log |
-| Voice identity linker | Extracts per-player audio, creates speaker embeddings, and returns `same`, `different`, or `inconclusive` evidence | Downloads a model on first use; voiceprints and demos stay in ignored local storage |
+| Web UI (React + TypeScript) | Compare voices, find a banned player, and settings | Binds to `127.0.0.1` by default; stores data locally |
+| Friends monitor | Watches public friend lists, ranks the possible new accounts of a banned player, and optionally posts Discord alerts | Calls public FACEIT endpoints; stores SQLite snapshots and a local log |
+| Voice identity linker | Extracts per-player audio, creates speaker embeddings, and answers `same`, `different`, or `unclear` | Downloads a model on first use; voiceprints and demos stay in ignored local storage |
 
 The frontend is a React 19 + TypeScript (strict) + Vite application using
-React Router with hash routes (`#/overview`, `#/friends`, `#/voice`) and
+React Router with hash routes and
 TanStack Query for server state, caching, and background-job polling. In
 production, FastAPI serves the compiled bundle directly from `frontend/dist`;
 no Node process is needed at runtime.
@@ -154,36 +171,27 @@ cd frontend && npm ci && npm test    # Frontend unit tests
 
 `pytest` at the repository root discovers all three Python test suites; the
 web smoke test verifies that the built React app is served (build `frontend/`
-first or let CI provide the artifact). Frontend tests cover routing, the API
-client, health states, friendship-overlap computation, the friends
-configuration flow, ingest polling lifecycle and cleanup, the
-voice-unavailable state, safe rendering of server-provided strings, and
-demo-mode activation plus its offline fixture coverage (demo requests are
-never sent to the network). Tests marked `slow` are excluded by default and
+first or let CI provide the artifact). Frontend tests follow both journeys from
+the user's side: every answer, failed uploads, empty and offline states, and demo
+mode, whose requests are never sent to the network. Tests marked `slow` are excluded by default and
 from CI so no secret, external service, demo, or model download is required.
 Optional hooks are installed with `.venv/bin/pre-commit install`.
 
 ## Evaluation and limitations
 
-The speaker-similarity feature is experimental and is not calibrated for
-production identity decisions. The default threshold of `0.5` is a local
-starting point, not a universal operating threshold. Project-specific false
-match, false non-match, and equal error rates are not currently published;
-metrics reported for the upstream model would not automatically transfer to
-compressed, noisy in-game voice chat.
+The voice limits were measured on public speech with simulated voice-chat quality
+([results](voice-identity-linker/eval/RESULTS.md)), not on real matches. They
+should be checked again on labelled CS2 recordings; the tools in
+[`voice-identity-linker/eval`](voice-identity-linker/eval) do that. A small error
+per pair also adds up when one voice is compared with many players.
 
-The verification logic therefore requires repeated evidence from multiple
-demos, compatible preprocessing, sufficient agreement between demo pairs, and
-a score outside an uncertainty band before returning a definitive result. In
-all other cases it returns `inconclusive`. The tools in
-[`voice-identity-linker/eval`](voice-identity-linker/eval) can generate
-same-speaker and different-speaker pairs, compare VAD policies, and tune a
-threshold on a separate, labelled dataset.
+The command-line `verify` and `match` commands keep an older, stricter rule: they
+need two demos per player and otherwise answer `inconclusive`.
 
 Other important limitations:
 
-- Friendship overlap shows correlation, not identity, and can have ordinary
-  social explanations.
+- An account added by several friends of a banned player can have an ordinary
+  explanation.
 - Jobs are held in memory and SQLite is used deliberately because this is a
   single-user, localhost tool; it is not a distributed or multi-tenant service.
 - Any real-world use needs a documented legal basis, data-retention policy,
@@ -208,7 +216,7 @@ template is [.env.example](voice-identity-linker/.env.example).
 | `DELETE_WAV_AFTER_EMBEDDING` | `1` | Remove reproducible WAVs after embedding |
 | `RETAIN_COMPRESSED_DEMO_ONLY` | `1` | Remove decompressed copies of compressed demos |
 | `MODEL_NAME` | SpeechBrain ECAPA | Hugging Face speaker model identifier |
-| `DEFAULT_THRESHOLD` | `0.5` | Local starting threshold; tune on labelled held-out data |
+| `DEFAULT_THRESHOLD` | `0.5` | Threshold of the command-line `verify` and `match` |
 | `VAD_ENABLED` | `1` | Strip non-speech with Silero VAD |
 | `HF_HUB_OFFLINE` | `0` in `run.sh` | Set to `1` only after the model is cached |
 | `PORT` | `8000` | Web server port |
@@ -242,14 +250,14 @@ Detailed commands and privacy controls are in the
 .
 ├── web/                     FastAPI app, routers, and tests
 │   └── (serves frontend/dist at / in production)
-├── frontend/                React 19 + TypeScript + Vite dashboard
+├── frontend/                React 19 + TypeScript + Vite interface
 │   └── src/
 │       ├── api/             Typed API client and endpoint modules
-│       ├── components/      Layout shell and shared UI (toasts, pills…)
-│       ├── features/        One directory per view (overview/friends/voice)
-│       ├── hooks/           Health, players, ingest polling, demo list
-│       ├── demo/            Opt-in synthetic demo mode (?demo=1)
-│       └── styles/          Light product theme and responsive layout
+│       ├── components/      Shared UI
+│       ├── features/        One directory per view (compare/cases/settings)
+│       ├── layout/          Page frame, offline and setup notices
+│       ├── demo/            Demo mode with invented players (?demo=1)
+│       └── styles/          Theme and responsive layout
 ├── friends-monitor/         Standard-library CLI and tests
 ├── voice-identity-linker/   Voice CLI, pipeline, evaluation tools, and tests
 ├── scripts/                 Release-safety checks
