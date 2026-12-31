@@ -23,6 +23,10 @@ from core.models import ExtractionResult
 log = logging.getLogger(__name__)
 
 
+class EmbeddingFailedError(RuntimeError):
+    """Every voice that should have been embedded failed."""
+
+
 def demo_fingerprint(path: str | Path) -> str:
     """Return a content hash so duplicate ingests do not multiply evidence."""
     digest = hashlib.sha256()
@@ -359,6 +363,16 @@ def _ingest_demo(
                     "clip_count": len(embedded.chunk_vectors),
                 }
             )
+        except embedder.NotEnoughSpeechError as e:
+            finish(
+                {
+                    "steamid": clip.steamid,
+                    "nickname": clip.nickname,
+                    "status": "skipped_short",
+                    "audio_sec": clip.duration_sec,
+                    "reason": str(e),
+                }
+            )
         except Exception as e:
             log.exception("failed to embed %s", clip.path)
             finish(
@@ -371,6 +385,14 @@ def _ingest_demo(
                 }
             )
 
+    # A demo where everyone was skipped is a normal result. One where voices were
+    # tried and none worked means the model or its setup is broken.
+    failures = [stat for stat in stats if stat["status"] == "error"]
+    if failures and not any(stat["status"] == "embedded" for stat in stats):
+        raise EmbeddingFailedError(
+            f"no voice could be embedded ({len(failures)} failed): "
+            f"{failures[0]['reason']}"
+        )
     return demo_id, result, stats
 
 

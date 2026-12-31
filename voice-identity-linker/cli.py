@@ -23,7 +23,7 @@ from pathlib import Path
 import config
 import typer
 from core import embedder, extractor, linking, storage, store
-from core.pipeline import demo_fingerprint, ingest_demo
+from core.pipeline import EmbeddingFailedError, demo_fingerprint, ingest_demo
 from core.pipeline import embedder_ok as pipeline_embedder_ok
 from rich.console import Console
 from rich.table import Table
@@ -67,13 +67,19 @@ def ingest(
         raise typer.Exit(1)
 
     only_set = set(s.strip() for s in only.split(",")) if only else None
+    failed = 0
     for dem in dem_files:
         console.rule(f"[cyan]{dem.name}")
-        demo_id, _result, stats = ingest_demo(
-            dem,
-            source=source,
-            only_steamids=only_set,
-        )
+        try:
+            demo_id, _result, stats = ingest_demo(
+                dem,
+                source=source,
+                only_steamids=only_set,
+            )
+        except EmbeddingFailedError as e:
+            err.print(f"[red]{dem.name}: {e}")
+            failed += 1
+            continue
         table = Table(title=f"demo #{demo_id} ingest", show_lines=False)
         table.add_column("player")
         table.add_column("steamid")
@@ -89,6 +95,8 @@ def ingest(
         console.print(table)
         embedded = sum(1 for s in stats if s["status"] == "embedded")
         console.print(f"[green]{embedded} embedded, {len(stats)} players total.")
+    if failed:
+        raise typer.Exit(1)
 
 
 # --- verify / match / cluster ----------------------------------------------

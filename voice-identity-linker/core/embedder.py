@@ -29,6 +29,10 @@ _verifier = None  # speechbrain SpeakerRecognition instance
 _embedder_fn = None  # underlying encode callable
 
 
+class NotEnoughSpeechError(ValueError):
+    """The clip is fine, but too little speech is left to embed it."""
+
+
 @dataclass(frozen=True)
 class EmbeddingOutput:
     vector: np.ndarray
@@ -77,7 +81,7 @@ def embed_file_detailed(
     seconds = prepared.speech_seconds
     ok, reason = audio.enough_speech(seconds)
     if not ok:
-        raise ValueError(
+        raise NotEnoughSpeechError(
             f"{path.name}: {reason} after {prepared.preprocessing} "
             f"({prepared.speech_ratio:.0%} speech retained)"
         )
