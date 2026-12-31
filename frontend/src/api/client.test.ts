@@ -34,36 +34,30 @@ describe("requestJson", () => {
   });
 
   it("extracts the detail message from error responses", async () => {
-    okRoute({ detail: "voice module unavailable: boom" }, 500);
+    okRoute({ detail: "The disk is full." }, 500);
     const err = (await requestJson("/api/x").catch(
       (e: unknown) => e,
     )) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
-    expect(err.message).toBe("voice module unavailable: boom");
+    expect(err.message).toBe("The disk is full.");
     expect(err.status).toBe(500);
   });
 
-  it("handles validation-error detail arrays (FastAPI 422)", async () => {
+  it("never prints the list FastAPI sends for a malformed request", async () => {
     okRoute({ detail: [{ loc: ["body"], msg: "Field required" }] }, 422);
-    const err = (await requestJson("/api/x").catch(
-      (e: unknown) => e,
-    )) as ApiError;
-    expect(err.message).toBe("Field required");
+    await expect(requestJson("/api/x")).rejects.toThrow(
+      /did not understand this request/,
+    );
   });
 
-  it("falls back to statusText when the body has no message", async () => {
+  it("writes a sentence when the server sends none", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(
-        async () =>
-          new Response("Forbidden", { status: 403, statusText: "Forbidden" }),
-      ),
+      vi.fn(async () => new Response("Internal Server Error", { status: 500 })),
     );
-    const err = (await requestJson("/api/x").catch(
-      (e: unknown) => e,
-    )) as ApiError;
-    expect(err.message).toBe("Forbidden");
-    expect(err.status).toBe(403);
+    await expect(requestJson("/api/x")).rejects.toThrow(
+      /Something went wrong in the app \(error 500\)/,
+    );
   });
 
   it("wraps network failures in ApiError", async () => {
@@ -77,7 +71,7 @@ describe("requestJson", () => {
       (e: unknown) => e,
     )) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
-    expect(err.message).toContain("could not reach the server");
+    expect(err.message).toContain("The app is not answering");
     expect(err.status).toBeUndefined();
   });
 
@@ -112,7 +106,7 @@ describe("requestJson in demo mode", () => {
     return fetchMock;
   }
 
-  it("never reaches the network: covered endpoints come from fixtures", async () => {
+  it("never reaches the network: covered endpoints are answered locally", async () => {
     window.history.replaceState(null, "", "/?demo=1");
     const fetchMock = stubSpiedFetch();
     await expect(requestJson("/api/health")).resolves.toEqual({
@@ -130,7 +124,7 @@ describe("requestJson in demo mode", () => {
       (e: unknown) => e,
     )) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
-    expect(err.message).toContain("demo mode has no fixture");
+    expect(err.message).toContain("Demo mode has no answer");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

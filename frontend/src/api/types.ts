@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Request/response types for the FastAPI backend.
- *
- * Written against the routers in `web/routers/` (friends.py, voice.py,
- * faceit.py) and the dataclasses in `voice-identity-linker/core/models.py`.
- * Keep these in sync when an endpoint shape changes.
- */
-
-// ---------------------------------------------------------------- health
+/** Request and response types of the FastAPI backend, written against the
+ * routers in `web/routers/`. Keep both sides in sync. Dates are ISO 8601 UTC
+ * strings; values the server does not know are null, never guessed. */
 
 export interface Health {
   status: string;
@@ -14,263 +9,197 @@ export interface Health {
   voice_available: boolean;
 }
 
-// ---------------------------------------------------------------- friends
-
-export interface SchedulerSettings {
-  enabled: boolean;
-  interval_minutes: number;
-}
-
-/** Result summary of the last finished scheduler-driven check. */
-export interface SchedulerLastResult {
-  accounts: number;
-  ok: number;
-  failed: number;
-  added: number;
-  removed: number;
-}
-
-export interface SchedulerSnapshot extends SchedulerSettings {
-  configured: boolean;
-  /** Number of accounts in the saved config (0 while only the example exists). */
-  accounts: number;
-  /** The scheduler task is alive. */
-  active: boolean;
-  /** A check is currently executing in the scheduler thread. */
-  running: boolean;
-  last_started: number | null;
-  last_finished: number | null;
-  last_result: SchedulerLastResult | null;
-  last_error: string | null;
-  next_run: number | null;
-}
-
-export interface FriendsAccount {
-  guid?: string;
-  faceit?: string;
-  label?: string;
-}
-
-export interface FriendsConfig {
-  discord_webhook: string;
-  discord_ping: string;
-  accounts: FriendsAccount[];
-  scheduler: SchedulerSettings;
-  _used_file: string;
-}
-
-export interface SaveConfigResult {
-  ok: boolean;
-  used_file: string;
-  accounts: number;
-}
-
-export interface ResolveResult {
-  guid: string;
-  nickname: string | null;
-  country: string | null;
-  avatar: string | null;
-  resolved: boolean;
-}
-
-export interface FriendsStatus {
-  used_file: string;
-  has_webhook: boolean;
-  accounts: number;
-  db_exists: boolean;
-  event_count: number;
-  snapshot_accounts: number;
-  scheduler: SchedulerSnapshot;
-}
-
-export interface CheckResult {
-  label: string;
-  ok: boolean;
-  added?: number;
-  removed?: number;
-  error?: string;
-}
-
-export interface CheckResponse {
-  results: CheckResult[];
-}
-
-export type EventKind = "added" | "removed";
-
-export interface FriendsEvent {
-  ts: string;
-  account_lbl: string;
-  kind: EventKind | string;
-  friend_id: string;
-  nickname: string | null;
-}
-
-export interface FriendsSnapshot {
-  account_id: string;
-  friend_id: string;
-  nickname: string | null;
-  first_seen: string;
-  last_seen: string;
-}
-
-export interface OverviewAccount {
-  guid: string;
-  seeded_at: string;
-  friend_count: number;
-  label?: string;
-}
-
-export interface OverlapPair {
-  guid_a: string;
-  guid_b: string;
-  friend_count_a: number;
-  friend_count_b: number;
-  common: number;
-  jaccard: number;
-  label_a?: string;
-  label_b?: string;
-}
-
-export interface OverlapListResponse {
-  accounts: OverviewAccount[];
-  pairs: OverlapPair[];
-}
-
-export interface CommonFriend {
-  friend_id: string;
-  nickname: string | null;
-  first_seen_a: string;
-  first_seen_b: string;
-}
-
-export interface TimelinePoint {
-  ts: string;
-  overlap: number;
-}
-
-export interface OverlapDetailResponse {
-  a: OverviewAccount;
-  b: OverviewAccount;
-  common_count: number;
-  common_friends: CommonFriend[];
-  timeline: TimelinePoint[];
-  generated_at: string;
-}
-
 // ---------------------------------------------------------------- voice
+
+export interface Demo {
+  demo_id: number;
+  /** Original file name. */
+  name: string;
+  created_at: string;
+  speaker_count: number;
+}
+
+export interface Speaker {
+  steamid: string;
+  nickname: string | null;
+  speech_sec: number;
+  /** False when the player talked too little to be compared. */
+  usable: boolean;
+  has_clip: boolean;
+}
+
+export interface DemoSpeakers {
+  demo_id: number;
+  name: string;
+  speakers: Speaker[];
+}
+
+/** One player in one demo. */
+export interface VoiceRef {
+  demo_id: number;
+  steamid: string;
+}
+
+export type Verdict = "same" | "different" | "unclear";
+export type Confidence = "low" | "medium" | "high";
+
+export type ComparisonWarning =
+  | "single_recording"
+  | "short_speech"
+  | "same_match"
+  | "same_account"
+  | "recordings_disagree";
+
+export interface ComparedVoice extends VoiceRef {
+  demo_name: string;
+  nickname: string | null;
+  speech_sec: number;
+  has_clip: boolean;
+  /** How many stored demos of this player were used. */
+  recordings: number;
+}
+
+export interface Comparison {
+  a: ComparedVoice;
+  b: ComparedVoice;
+  verdict: Verdict;
+  confidence: Confidence;
+  /** 0 to 1. Below 0.4 is "different", above 0.6 is "same". */
+  position: number;
+  score: number;
+  warnings: ComparisonWarning[];
+  details: {
+    /** One score per pair of demos. */
+    pair_scores: number[];
+    /** Share of pairs that point the same way, 0 to 1. */
+    agreement: number;
+    compared_speech_sec: number;
+    different_below: number;
+    same_from: number;
+    preprocessing: string[];
+  };
+}
+
+export interface CloseVoice {
+  steamid: string;
+  nickname: string | null;
+  speech_sec: number;
+  has_clip: boolean;
+  verdict: Verdict;
+  position: number;
+  score: number;
+}
 
 export type IngestJobStatus = "queued" | "running" | "completed" | "failed";
 
-export interface IngestPlayerProgress {
-  steamid?: string;
-  nickname?: string | null;
-  status?: string;
-  reason?: string | null;
-}
-
-export interface IngestProgress {
-  phase: string;
-  current: number;
-  total: number;
-  percent: number;
-  players: IngestPlayerProgress[];
-  message: string;
-}
-
-export interface IngestPlayerStat {
-  steamid: string;
-  nickname?: string | null;
-  status: string;
+export interface IngestAccepted {
+  job_id: string;
 }
 
 export interface IngestJob {
   job_id: string;
   status: IngestJobStatus;
-  filename: string;
-  upload_bytes?: number;
-  deduplicated?: boolean;
-  created?: number;
-  started?: number | null;
-  finished?: number | null;
-  demo_id: number | null;
-  result: { demo_id: number; players: IngestPlayerStat[] } | null;
+  result: { demo_id: number } | null;
   error: string | null;
-  progress: IngestProgress;
+  progress: {
+    phase: string;
+    current: number;
+    total: number;
+    percent: number;
+    players: { nickname?: string | null; status?: string }[];
+  };
 }
 
-/** Response of POST /api/voice/ingest. `deduplicated` means the server already
- * had this file; the job is an existing one only if it was still queued/running. */
-export interface IngestAccepted {
-  job_id: string;
-  status: IngestJobStatus;
-  deduplicated: boolean;
-  status_url: string;
-}
-
-export interface VoicePlayer {
+/** A player removed from voice analysis. */
+export interface RemovedPlayer {
   steamid: string;
-  nickname: string | null;
-  clip_count: number;
-  audio_sec: number;
+  opted_out_at: string;
 }
 
-export type VerifyVerdict = "same" | "different" | "inconclusive";
+// ---------------------------------------------------------------- ban cases
 
-/** POST /api/voice/verify response (VerifyResult minus both steamid fields). */
-export interface VerifyEvidence {
-  a: { steamid: string; nickname: string | null };
-  b: { steamid: string; nickname: string | null };
-  score: number;
-  mean_score: number;
-  threshold: number;
-  same_speaker: boolean | null;
-  verdict: VerifyVerdict;
-  band_low: number;
-  band_high: number;
-  clip_count_a: number;
-  clip_count_b: number;
-  demo_count_a: number;
-  demo_count_b: number;
-  pair_count: number;
-  window_pair_count: number;
-  pair_scores: number[];
-  score_min: number;
-  score_max: number;
-  score_mean: number;
-  score_std: number;
-  score_p10: number;
-  score_p90: number;
-  agreement: number;
-  same_pair_fraction: number;
-  evidence_quality: string;
-  reasons: string[];
+/** A FACEIT account, as shown next to an avatar. */
+export interface Account {
+  guid: string;
+  nickname: string;
+  avatar: string | null;
 }
 
-export interface MatchRow {
-  steamid: string;
-  nickname: string | null;
-  score: number;
-  clip_count: number;
-  audio_sec: number;
-  verdict: VerifyVerdict;
-  median_score: number | null;
-  agreement: number | null;
-  same_pair_fraction: number | null;
-  evidence_quality: string;
-  reasons: string[];
+export interface FoundAccount extends Account {
+  country: string | null;
+  steamid: string | null;
+  created_at: string | null;
 }
 
-export interface MatchResponse {
-  threshold: number;
-  matches: MatchRow[];
+export interface CaseSummary {
+  id: number;
+  banned: Account;
+  /** Day of the ban, YYYY-MM-DD. */
+  since: string;
+  watched_count: number;
+  suspect_count: number;
+  last_checked: string | null;
 }
 
-export interface ClusterMember {
-  steamid: string;
-  nickname: string | null;
+export interface WatchedAccount extends Account {
+  friend_count: number | null;
+  last_checked: string | null;
+  error: string | null;
 }
 
-export interface ClusterResponse {
-  demo_id: number;
-  groups: ClusterMember[][];
+export interface SuspectLink {
+  guid: string;
+  nickname: string;
+  seen_at: string;
+  /** Already a friend the first time the list was read. */
+  was_there_at_first_check: boolean;
+}
+
+export interface Suspect extends Account {
+  steamid: string | null;
+  account_created_at: string | null;
+  created_after_ban: boolean | null;
+  added_by: SuspectLink[];
+  added_by_count: number;
+  dismissed: boolean;
+}
+
+export interface BanCase {
+  id: number;
+  banned: Account & { steamid: string | null };
+  since: string;
+  last_checked: string | null;
+  watched: WatchedAccount[];
+  /** Most likely first. */
+  suspects: Suspect[];
+}
+
+export interface NewCase {
+  banned_guid: string;
+  since: string;
+  watched_guids: string[];
+}
+
+// ---------------------------------------------------------------- settings
+
+export interface CheckSchedule {
+  enabled: boolean;
+  interval_minutes: number;
+}
+
+export interface FriendsStatus {
+  has_webhook: boolean;
+  scheduler: CheckSchedule & {
+    running: boolean;
+    last_error: string | null;
+  };
+}
+
+/** config.json of friends-monitor. Keys the app does not edit are sent back
+ * unchanged. */
+export interface FriendsConfig {
+  discord_webhook: string;
+  discord_ping: string;
+  accounts: Record<string, unknown>[];
+  _used_file: string;
 }

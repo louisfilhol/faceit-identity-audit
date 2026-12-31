@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Central API client.
  *
- * Every network call goes through `requestJson` so JSON parsing, error
+ * Every network call goes through this file so JSON parsing, error
  * extraction, cancellation, and HTTP 202 handling live in exactly one place.
  * Components never call `fetch` directly. When demo mode is active, requests
- * are answered from local synthetic fixtures instead of the network.
+ * are answered from invented data instead of the network.
  */
 
-import { demoResponse, isDemoMode } from "@/demo/demoMode";
+import { isDemoMode } from "@/demo/demoMode";
+import { demoResponse } from "@/demo/demoServer";
 
 /** Error raised for non-2xx responses, network failures, and invalid JSON. */
 export class ApiError extends Error {
@@ -21,25 +22,32 @@ export class ApiError extends Error {
   }
 }
 
-function extractMessage(payload: unknown, fallback: string): string {
-  if (typeof payload === "string" && payload) return payload;
+/** True when asking again can change the answer: the server was away or failed,
+ * as opposed to refusing. */
+export function canRetry(error: unknown): boolean {
+  return !(error instanceof ApiError) || (error.status ?? 500) >= 500;
+}
+
+/** True when the server answered that the thing does not exist. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/** A sentence to show. The server writes one for every expected error. */
+function extractMessage(payload: unknown, status: number): string {
   if (payload && typeof payload === "object") {
     const detail = (payload as Record<string, unknown>).detail;
     if (typeof detail === "string" && detail) return detail;
-    // FastAPI 422 validation errors carry an array of message objects.
-    if (Array.isArray(detail) && detail.length > 0) {
-      const first = detail[0] as Record<string, unknown> | undefined;
-      const msg = first && typeof first.msg === "string" ? first.msg : null;
-      if (msg) return msg;
+    // FastAPI describes a malformed request with a list meant for developers.
+    if (Array.isArray(detail)) {
+      return "The app did not understand this request. Check what you typed.";
     }
-    const message = (payload as Record<string, unknown>).message;
-    if (typeof message === "string" && message) return message;
   }
-  return fallback;
+  return `Something went wrong in the app (error ${status}). The terminal it runs in may say why.`;
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PUT";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** JSON-serializable body; sent with an application/json content type. */
   json?: unknown;
   /** Raw init passthrough for multipart uploads. */
@@ -59,13 +67,13 @@ export async function requestJson<T>(
 
   let response: Response;
   if (isDemoMode()) {
-    // Demo mode is hermetic: requests are answered from local fixtures or not
+    // Demo mode is hermetic: requests are answered from invented data or not
     // at all — an unknown endpoint must never leak out to a real server.
-    const demo = demoResponse(path, method, json);
+    const demo = await demoResponse(path, method, json);
     if (!demo) {
       throw new ApiError(
-        `demo mode has no fixture for ${method} ${path} — this is a bug, ` +
-          "please report it",
+        `Demo mode has no answer for ${method} ${path}. This is a bug.`,
+        501,
       );
     }
     response = demo;
@@ -84,7 +92,7 @@ export async function requestJson<T>(
       });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      throw new ApiError(`could not reach the server (${String(err)})`);
+      throw new ApiError("The app is not answering. Is it still running?");
     }
   }
 
@@ -100,11 +108,21 @@ export async function requestJson<T>(
 
   if (!response.ok) {
     throw new ApiError(
-      extractMessage(payload, response.statusText || "request failed"),
+      extractMessage(payload, response.status),
       response.status,
     );
   }
   return payload as T;
+}
+
+/** Download a file. In demo mode, `url` is a file of the site itself. */
+export async function requestBytes(
+  url: string,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new ApiError(response.statusText, response.status);
+  return response.arrayBuffer();
 }
 
 /** Build a query string, skipping empty parameters. */

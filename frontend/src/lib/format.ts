@@ -1,54 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Formatting helpers shared across all views. */
+/** Wording of dates, durations and counts. */
 
-/** Format an ISO timestamp for tables and metadata lines. */
-export function fmtTs(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleString(undefined, {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+const DAY_MS = 86_400_000;
+
+const dayFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+/** "2026-12-01" or a full timestamp → "1 December 2026". */
+export function formatDay(iso: string): string {
+  return dayFormat.format(new Date(iso));
 }
 
-/** Humanized relative time for dense table cells ("just now", "5m ago",
- * "2h ago", "3d ago"). Falls back to the absolute timestamp after two weeks. */
-export function fmtRel(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return String(iso);
-  const sec = Math.round((Date.now() - t) / 1000);
-  if (sec < 45) return "just now";
-  if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))}m ago`;
-  if (sec < 86_400) return `${Math.round(sec / 3600)}h ago`;
-  if (sec < 14 * 86_400) return `${Math.round(sec / 86_400)}d ago`;
-  return fmtTs(iso);
+/** Today as YYYY-MM-DD, the format of a date field. */
+export function today(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
-/** Humanize a duration in seconds ("42s", "3.4 min", "2h 05m"). */
-export function fmtDur(sec: number | null | undefined): string {
-  const s = Number(sec) || 0;
-  if (s < 60) return `${Math.round(s)}s`;
-  if (s < 3600) return `${(s / 60).toFixed(1)} min`;
-  const h = Math.floor(s / 3600);
-  const m = Math.round((s % 3600) / 60);
-  return m ? `${h}h ${m}m` : `${h}h`;
+/** 95 → "1 min 35 s". */
+export function formatTalkTime(seconds: number): string {
+  const total = Math.round(seconds);
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  if (minutes === 0) return `${rest} s`;
+  return rest === 0 ? `${minutes} min` : `${minutes} min ${rest} s`;
 }
 
-/** Locale-formatted integer; falls back to "—" for missing values. */
-export function fmtNum(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
-  return n.toLocaleString();
+/** "just now", "5 minutes ago", "yesterday", "3 weeks ago". */
+export function formatAgo(iso: string, now = Date.now()): string {
+  const minutes = Math.round((new Date(iso).getTime() - now) / 60_000);
+  if (minutes > -1) return "just now";
+  if (minutes > -60) return relative.format(minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (hours > -24) return relative.format(hours, "hour");
+  const days = Math.round(hours / 24);
+  if (days > -14) return relative.format(days, "day");
+  if (days > -60) return relative.format(Math.round(days / 7), "week");
+  return relative.format(Math.round(days / 30), "month");
 }
 
-/** "updated 14:32" caption for the top bar. */
-export function fmtClock(ts: number): string {
-  return `updated ${new Date(ts).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  })}`;
+/** Whole calendar days from one date to another, in UTC. */
+export function daysBetween(from: string, to: string): number {
+  const day = (iso: string) => Math.floor(new Date(iso).getTime() / DAY_MS);
+  return day(to) - day(from);
+}
+
+/** 800 days → "2 years", 45 → "6 weeks", 3 → "3 days". */
+export function formatSpan(days: number): string {
+  if (days >= 730) return `${Math.floor(days / 365)} years`;
+  if (days >= 60) return `${Math.round(days / 30)} months`;
+  if (days >= 14) return `${Math.round(days / 7)} weeks`;
+  return plural(days, "day");
+}
+
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** ["a", "b", "c"] → "a, b and c". */
+export function formatList(items: string[]): string {
+  if (items.length < 2) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }

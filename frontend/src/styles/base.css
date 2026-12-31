@@ -1,0 +1,474 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Colours, type and the few controls shared by every screen.
+   Blue is player 1 (or the banned player) and gold is player 2 (or the
+   suspect) everywhere, like the two sides of a match. Nothing else is
+   coloured, except errors. */
+
+:root {
+  --ground: #16181d;
+  --panel: #22262e;
+  --panel-up: #2b303a;
+  --line: #3a404c;
+  --edge: #7d8596;
+  --text: #f3f1ea;
+  --soft: #b9bdc8;
+  --blue: #79b0ea;
+  --gold: #e6b850;
+  --red: #ff9d8a;
+  --side: var(--text);
+  --radius: 10px;
+  color-scheme: dark;
+}
+
+.blue {
+  --side: var(--blue);
+}
+.gold {
+  --side: var(--gold);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--text);
+  font:
+    17px/1.5 "Archivo Variable",
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+h1 {
+  font-size: clamp(2.125rem, 1.3rem + 3.4vw, 3.5rem);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+  text-wrap: balance;
+  max-width: 18ch;
+}
+
+/* The answer to the question of the app is the largest thing on any screen. */
+h1.answer {
+  font-size: clamp(2.75rem, 1.2rem + 6.8vw, 5.5rem);
+  line-height: 0.98;
+  letter-spacing: -0.04em;
+  max-width: none;
+}
+
+h1:focus,
+main:focus {
+  outline: none;
+}
+
+h2 {
+  font-size: 1.375rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+h3 {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+p {
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+code {
+  background: var(--panel-up);
+  border-radius: 5px;
+  padding: 0.1em 0.4em;
+  font:
+    0.94em ui-monospace,
+    "SF Mono",
+    Menlo,
+    Consolas,
+    monospace;
+}
+
+:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 3px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.lead {
+  color: var(--soft);
+  font-size: 1.1875rem;
+  margin-top: 14px;
+  max-width: 54ch;
+}
+
+.soft {
+  color: var(--soft);
+  font-size: 1rem;
+}
+
+.file-name {
+  overflow-wrap: anywhere;
+}
+
+/* Names of the two players. */
+b.blue,
+b.gold,
+.case-name,
+h2.gold {
+  color: var(--side);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.who {
+  font-size: 1.25rem;
+  color: var(--soft);
+  margin-bottom: 8px;
+}
+
+section > h2 {
+  margin-bottom: 14px;
+}
+
+main > section {
+  margin-top: 52px;
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 10px 20px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--panel-up);
+}
+
+.button.primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--ground);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: #fff;
+}
+
+.button.danger {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.button:disabled {
+  color: var(--soft);
+  border-color: var(--line);
+  cursor: default;
+}
+
+.button.primary:disabled {
+  background: var(--panel-up);
+}
+
+.text-button {
+  display: inline-block;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.text-button:hover {
+  text-decoration-thickness: 2px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: 24px;
+}
+
+.back {
+  display: inline-block;
+  margin-bottom: 26px;
+  padding: 4px 0;
+  color: var(--soft);
+  font-size: 1rem;
+}
+
+.back::before {
+  content: "←";
+  display: inline-block;
+  margin-right: 8px;
+}
+
+.back:hover {
+  color: var(--text);
+}
+
+/* ----------------------------------------------------------------- fields */
+
+.field {
+  margin-top: 24px;
+  max-width: 34rem;
+}
+
+.field > label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.field .soft {
+  margin-top: 8px;
+}
+
+.field-row {
+  display: flex;
+  gap: 10px;
+}
+
+.field-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-row .button {
+  flex: none;
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+.field input[type="date"],
+.field select {
+  width: auto;
+  min-width: 14rem;
+}
+
+/* Chrome focuses a part inside the date field, which has no ring of its own. */
+.field input[type="date"]:focus {
+  outline: 3px solid var(--text);
+  outline-offset: 3px;
+}
+
+.field input::placeholder {
+  color: var(--soft);
+  opacity: 0.85;
+}
+
+.field input[aria-invalid="true"] {
+  border-color: var(--red);
+}
+
+.field-error {
+  color: var(--red);
+  margin-top: 8px;
+  font-size: 1rem;
+}
+
+/* --------------------------------------------------------------- messages */
+
+.notice {
+  margin-top: 28px;
+  padding: 20px 24px 22px;
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.notice.problem {
+  background: none;
+  border: 1px solid var(--red);
+}
+
+.notice-title {
+  font-size: 1.1875rem;
+  font-weight: 700;
+}
+
+.notice-body {
+  margin-top: 6px;
+  color: var(--soft);
+}
+
+.notice-body p + p {
+  margin-top: 8px;
+}
+
+.notice .actions {
+  margin-top: 16px;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 28px;
+}
+
+/* Four bars of a voice, moving while the app listens or waits. */
+.loading-bars {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  flex: none;
+}
+
+.loading-bars i {
+  width: 4px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--blue);
+  animation: speak 1s ease-in-out infinite alternate;
+}
+
+.loading-bars i:nth-child(n + 3) {
+  background: var(--gold);
+}
+.loading-bars i:nth-child(2) {
+  animation-delay: -0.7s;
+}
+.loading-bars i:nth-child(3) {
+  animation-delay: -0.35s;
+}
+.loading-bars i:nth-child(4) {
+  animation-delay: -0.85s;
+}
+
+@keyframes speak {
+  from {
+    transform: scaleY(0.25);
+  }
+}
+
+/* ---------------------------------------------------------------- details */
+
+summary {
+  width: fit-content;
+  padding: 6px 0;
+  color: var(--soft);
+  font-size: 1rem;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+summary:hover {
+  color: var(--text);
+}
+
+/* ----------------------------------------------------------------- avatar */
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--panel-up);
+  color: var(--soft);
+  font-weight: 700;
+}
+
+.avatar.large {
+  width: 60px;
+  height: 60px;
+  font-size: 1.5rem;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
