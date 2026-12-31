@@ -99,9 +99,9 @@ def make_trials(side_a: Sequence[Recording], side_b: Sequence[Recording]) -> Tri
 
 
 def choose_limits(
-    trials: Trials, max_wrong_same: float, max_wrong_different: float
+    settings: Sequence[Trials], max_wrong_same: float, max_wrong_different: float
 ) -> Limits:
-    """Limits that meet both targets, in steps of 0.01.
+    """Limits that meet both targets in every setting, in steps of 0.01.
 
     One cutoff is the lowest that meets the `same` target, the other the highest
     that meets the `different` target. When voices overlap, the scores between
@@ -109,17 +109,21 @@ def choose_limits(
     score between them. Either way that zone is `unclear`, so the lower cutoff
     always ends `different` and the higher one always starts `same`.
     """
-    scored = trials.keep(~np.isnan(trials.score))
-    impostors = np.sort(scored.score[~scored.same])
-    targets = np.sort(scored.score[scored.same])
-    if not impostors.size or not targets.size:
-        raise ValueError("limits need both same-speaker and different-speaker pairs")
-    allowed = math.floor(max_wrong_same * impostors.size)
-    # The highest score that must stay out of `same`.
-    highest = impostors[impostors.size - allowed - 1]
-    same = (math.floor(highest * 100) + 1) / 100
-    allowed = math.floor(max_wrong_different * targets.size)
-    different = math.floor(targets[min(allowed, targets.size - 1)] * 100) / 100
+    same, different = -math.inf, math.inf
+    for trials in settings:
+        scored = trials.keep(~np.isnan(trials.score))
+        impostors = np.sort(scored.score[~scored.same])
+        targets = np.sort(scored.score[scored.same])
+        if not impostors.size or not targets.size:
+            raise ValueError("limits need same-speaker and different-speaker pairs")
+        # The highest score that must stay out of `same`, then the lowest that
+        # must stay out of `different`.
+        allowed = math.floor(max_wrong_same * impostors.size)
+        highest = impostors[max(impostors.size - allowed - 1, 0)]
+        same = max(same, (math.floor(highest * 100) + 1) / 100)
+        allowed = math.floor(max_wrong_different * targets.size)
+        lowest = targets[min(allowed, targets.size - 1)]
+        different = min(different, math.floor(lowest * 100) / 100)
     return Limits(different=min(different, same), same=max(different, same))
 
 
@@ -164,7 +168,7 @@ def verdict_rates(
 def bootstrap(
     trials: Trials, limits: Limits, rounds: int = 1000, seed: int = 0
 ) -> dict[str, tuple[float, float]]:
-    """95 % intervals for the EER and every rate, resampling whole speakers.
+    """95% intervals for the EER and every rate, resampling whole speakers.
 
     Pairs that share a speaker are not independent, so resampling pairs would
     give intervals that are far too narrow. A speaker drawn n times counts n

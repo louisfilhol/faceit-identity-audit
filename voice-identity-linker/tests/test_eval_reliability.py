@@ -75,7 +75,7 @@ class LimitTests(unittest.TestCase):
     def test_limits_meet_both_targets_with_the_verdict_rule(self):
         rng = np.random.default_rng(1)
         data = trials(rng.normal(0.6, 0.15, 500), rng.normal(0.2, 0.15, 5000))
-        limits = choose_limits(data, max_wrong_same=0.01, max_wrong_different=0.05)
+        limits = choose_limits([data], max_wrong_same=0.01, max_wrong_different=0.05)
         rates = verdict_rates(data, limits)
         self.assertLessEqual(rates["different_said_same"], 0.01)
         self.assertLessEqual(rates["same_said_different"], 0.05)
@@ -86,12 +86,18 @@ class LimitTests(unittest.TestCase):
         self.assertGreater(rates["same_said_different"], 0.05)
 
     def test_the_gap_between_well_separated_voices_is_unclear(self):
-        limits = choose_limits(trials([0.8, 0.9], [0.1, 0.2]), 0.0, 0.0)
+        limits = choose_limits([trials([0.8, 0.9], [0.1, 0.2])], 0.0, 0.0)
         self.assertEqual(limits, Limits(different=0.21, same=0.8))
+
+    def test_the_hardest_setting_decides(self):
+        easy = trials([0.8, 0.9], [0.1, 0.2])
+        noisy = trials([0.3, 0.9], [0.1, 0.55])
+        limits = choose_limits([easy, noisy], 0.0, 0.0)
+        self.assertEqual(limits, Limits(different=0.3, same=0.56))
 
     def test_one_kind_of_pair_is_not_enough(self):
         with self.assertRaises(ValueError):
-            choose_limits(trials([0.8], []), 0.01, 0.05)
+            choose_limits([trials([0.8], [])], 0.01, 0.05)
 
 
 class ErrorRateTests(unittest.TestCase):
