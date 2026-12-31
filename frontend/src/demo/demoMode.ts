@@ -25,14 +25,40 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 /** Resolve a demo response for a request, or null when unknown. */
-export function demoResponse(path: string, method: string): Response | null {
+export function demoResponse(
+  path: string,
+  method: string,
+  json?: unknown,
+): Response | null {
   if (method !== "GET") {
+    // These two only read: they compute a result from the request body.
+    if (path === "/api/voice/verify") {
+      const { steamid_a, steamid_b } = json as Record<string, string>;
+      const evidence = fx.demoVerify(steamid_a ?? "", steamid_b ?? "");
+      return evidence
+        ? jsonResponse(evidence)
+        : jsonResponse(
+            { detail: "The demo only knows the voices in the library below." },
+            404,
+          );
+    }
+    if (path === "/api/voice/match") {
+      const { steamid, k } = json as { steamid: string; k: number };
+      return jsonResponse(fx.demoMatch(steamid, k));
+    }
     // Writes are acknowledged but not applied — demo mode is read-only.
     if (path === "/api/friends/config") {
-      return jsonResponse({ ok: true, used_file: "demo", accounts: 3 });
+      return jsonResponse({
+        ok: true,
+        used_file: "demo",
+        accounts: fx.demoConfig.accounts.length,
+      });
     }
     if (path === "/api/friends/scheduler") {
-      return jsonResponse({ ok: true, scheduler: fx.demoConfig.scheduler });
+      return jsonResponse({
+        ok: true,
+        scheduler: fx.demoFriendsStatus.scheduler,
+      });
     }
     if (path === "/api/friends/check") {
       return jsonResponse({
@@ -52,7 +78,8 @@ export function demoResponse(path: string, method: string): Response | null {
         status_url: "/api/voice/ingest/demo-job",
       });
     }
-    return jsonResponse({ ok: true });
+    // No catch-all: a made-up success would crash the caller later on.
+    return null;
   }
 
   if (path === "/api/health") return jsonResponse(fx.demoHealth);
@@ -76,16 +103,15 @@ export function demoResponse(path: string, method: string): Response | null {
     /^\/api\/friends\/overlap\/([^/]+)\/([^/]+)$/,
   );
   if (overlapDetail) {
-    return jsonResponse(
-      fx.demoOverlapDetail(
-        decodeURIComponent(overlapDetail[1] ?? ""),
-        decodeURIComponent(overlapDetail[2] ?? ""),
-      ),
+    const detail = fx.demoOverlapDetail(
+      decodeURIComponent(overlapDetail[1] ?? ""),
+      decodeURIComponent(overlapDetail[2] ?? ""),
     );
+    return detail
+      ? jsonResponse(detail)
+      : jsonResponse({ detail: "unknown demo account pair" }, 404);
   }
   if (path === "/api/voice/players") return jsonResponse(fx.demoPlayers);
-  if (path === "/api/voice/verify") return jsonResponse(fx.demoVerify);
-  if (path === "/api/voice/match") return jsonResponse(fx.demoMatch);
   if (path.startsWith("/api/voice/ingest")) {
     return jsonResponse({
       job_id: "demo-job",
@@ -105,8 +131,8 @@ export function demoResponse(path: string, method: string): Response | null {
       error: null,
       progress: {
         phase: "completed",
-        current: 3,
-        total: 3,
+        current: fx.demoPlayers.length,
+        total: fx.demoPlayers.length,
         percent: 100,
         players: [],
         message: "Ingest complete (demo)",

@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { afterEach, describe, expect, it } from "vitest";
-import { isDemoMode, demoResponse } from "./demoMode";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as friends from "@/api/friends";
+import * as voice from "@/api/voice";
+import { fetchHealth } from "@/api/health";
+import { computeOverlaps } from "@/features/overview/overlap";
+import { demoResponse, isDemoMode } from "./demoMode";
+
+const ALPHA = "76561197960000001";
+const BRAVO = "76561197960000002";
+const CHARLIE = "76561197960000003";
 
 afterEach(() => {
   window.history.replaceState(null, "", "/");
@@ -24,32 +32,183 @@ describe("demo mode activation", () => {
   });
 });
 
-describe("demo fixture coverage", () => {
-  // Every endpoint the API client can produce must be answerable locally, so
-  // demo mode never needs the network (enforced again in client.test.ts).
-  const covered = [
-    ["GET", "/api/health"],
-    ["GET", "/api/friends/status"],
-    ["GET", "/api/friends/config"],
-    ["PUT", "/api/friends/config"],
-    ["GET", "/api/friends/events?limit=500"],
-    ["GET", "/api/friends/snapshots"],
-    ["GET", "/api/friends/overlap"],
-    ["GET", "/api/friends/overlap/a/b"],
-    ["GET", "/api/friends/resolve?q=demo_alpha"],
-    ["POST", "/api/friends/check"],
-    ["PUT", "/api/friends/scheduler"],
-    ["GET", "/api/voice/players"],
-    ["POST", "/api/voice/ingest"],
-    ["GET", "/api/voice/ingest/demo-job"],
-    ["POST", "/api/voice/verify"],
-    ["POST", "/api/voice/match"],
-    ["GET", "/api/voice/demo/1/cluster"],
-  ] as const;
+describe("demo responses", () => {
+  // Go through the real API functions: every endpoint they can call must be
+  // answered locally, with the payload its caller reads.
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/?demo=1");
+  });
 
-  it.each(covered)("%s %s is answered by a fixture", (method, path) => {
-    const response = demoResponse(path, method);
-    expect(response).not.toBeNull();
-    expect(response?.ok).toBe(true);
+  const file = new File(["x"], "demo_match.dem");
+  const guidA = "demo-guid-alpha";
+  const guidB = "demo-guid-bravo";
+  const inThree = (item: object) => [item, item, item];
+
+  it.each<[string, () => Promise<unknown>, object]>([
+    ["health", fetchHealth, { status: "ok", voice_available: true }],
+    [
+      "status",
+      friends.fetchFriendsStatus,
+      { accounts: 3, scheduler: { active: true } },
+    ],
+    [
+      "config",
+      friends.fetchFriendsConfig,
+      { accounts: inThree({ guid: expect.any(String) }) },
+    ],
+    [
+      "save config",
+      () =>
+        friends.saveFriendsConfig({
+          discord_webhook: "",
+          discord_ping: "",
+          accounts: [],
+        }),
+      { ok: true, used_file: "demo", accounts: 3 },
+    ],
+    [
+      "save scheduler",
+      () => friends.saveScheduler({ enabled: true, interval_minutes: 5 }),
+      { ok: true, scheduler: { active: true, interval_minutes: 5 } },
+    ],
+    [
+      "check",
+      friends.runFriendsCheck,
+      { results: inThree({ ok: true, added: 0, removed: 0 }) },
+    ],
+    [
+      "resolve",
+      () => friends.resolveAccount("demo_alpha"),
+      { nickname: "demo_alpha", resolved: true },
+    ],
+    [
+      "overlap detail",
+      () => friends.fetchOverlapDetail(guidA, guidB),
+      { a: { guid: guidA }, b: { guid: guidB }, common_count: 4 },
+    ],
+    [
+      "players",
+      voice.fetchPlayers,
+      inThree({ steamid: expect.any(String), clip_count: expect.any(Number) }),
+    ],
+    [
+      "ingest",
+      () => voice.uploadDemo(file),
+      { job_id: "demo-job", status: "completed" },
+    ],
+    [
+      "ingest job",
+      () => voice.fetchIngestJob("demo-job"),
+      { status: "completed", result: { demo_id: 1 } },
+    ],
+    [
+      "verify",
+      () => voice.verifyPair(ALPHA, CHARLIE),
+      {
+        a: { nickname: "demo_alpha" },
+        b: { nickname: "demo_charlie" },
+        verdict: "different",
+      },
+    ],
+    [
+      "match",
+      () => voice.matchVoice(ALPHA, 10),
+      {
+        threshold: 0.5,
+        matches: [
+          { nickname: "demo_bravo", verdict: "inconclusive" },
+          { nickname: "demo_charlie", verdict: "different" },
+        ],
+      },
+    ],
+    [
+      "cluster",
+      () => voice.fetchCluster(1),
+      { groups: [[{ steamid: ALPHA }, {}], [{}]] },
+    ],
+  ])("%s has the expected payload", async (_name, call, expected) => {
+    await expect(call()).resolves.toMatchObject(expected);
+  });
+
+  it("fails on an unknown voice instead of showing another pair's score", async () => {
+    await expect(voice.verifyPair(ALPHA, "123")).rejects.toThrow(
+      /only knows the voices/,
+    );
+  });
+
+  it("does not acknowledge writes it has no fixture for", () => {
+    expect(demoResponse("/api/unknown", "POST")).toBeNull();
+    expect(demoResponse("/api/voice/unknown", "PUT")).toBeNull();
+  });
+});
+
+describe("demo story", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/?demo=1");
+  });
+
+  it("reports the same friend counts on every endpoint", async () => {
+    const { event_count } = await friends.fetchFriendsStatus();
+    const { events } = await friends.fetchEvents();
+    expect(event_count).toBe(events.length);
+
+    const { snapshots } = await friends.fetchSnapshots();
+    const { accounts, pairs } = await friends.fetchOverlapList();
+    for (const account of accounts) {
+      expect(account.friend_count).toBe(
+        snapshots.filter((s) => s.account_id === account.guid).length,
+      );
+    }
+
+    for (const pair of pairs) {
+      // Recount with the function the Overview page uses.
+      const shared = computeOverlaps(
+        snapshots.filter((s) =>
+          [pair.guid_a, pair.guid_b].includes(s.account_id),
+        ),
+        (guid) => guid,
+      ).map((o) => o.friend_id);
+      const detail = await friends.fetchOverlapDetail(pair.guid_a, pair.guid_b);
+      expect(pair.common).toBe(shared.length);
+      expect(detail.common_count).toBe(shared.length);
+      expect(detail.common_friends.map((f) => f.friend_id).sort()).toEqual(
+        shared.sort(),
+      );
+      expect(detail.timeline.at(-1)?.overlap).toBe(shared.length);
+    }
+  });
+
+  it("links demo_alpha and demo_bravo only", async () => {
+    const { pairs } = await friends.fetchOverlapList();
+    expect(pairs.map((p) => [p.label_a, p.label_b, p.common])).toEqual([
+      ["demo_alpha", "demo_bravo", 4],
+      ["demo_alpha", "demo_charlie", 0],
+      ["demo_bravo", "demo_charlie", 0],
+    ]);
+    const { timeline } = await friends.fetchOverlapDetail(
+      "demo-guid-alpha",
+      "demo-guid-bravo",
+    );
+    // Shared friends appear one by one while both accounts are watched.
+    expect([...new Set(timeline.map((p) => p.overlap))]).toEqual([1, 2, 3, 4]);
+  });
+
+  it("has a voice profile for every watched account", async () => {
+    const { accounts } = await friends.fetchFriendsConfig();
+    const players = await voice.fetchPlayers();
+    expect(players.map((p) => p.nickname)).toEqual(
+      accounts.map((a) => a.label),
+    );
+  });
+
+  it("scores the control voice clearly below the uncertainty band", async () => {
+    for (const id of [ALPHA, BRAVO]) {
+      const evidence = await voice.verifyPair(id, CHARLIE);
+      expect(evidence.verdict).toBe("different");
+      expect(evidence.score_max).toBeLessThan(evidence.band_low);
+      expect(evidence.pair_count).toBe(
+        evidence.demo_count_a * evidence.demo_count_b,
+      );
+    }
   });
 });

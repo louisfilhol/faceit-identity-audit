@@ -3,9 +3,8 @@
  *
  * Every network call goes through `requestJson` so JSON parsing, error
  * extraction, cancellation, and HTTP 202 handling live in exactly one place.
- * Components never call `fetch` directly. When the explicit `?demo=1` demo
- * mode is active, requests are answered from local synthetic fixtures
- * instead of the network.
+ * Components never call `fetch` directly. When demo mode is active, requests
+ * are answered from local synthetic fixtures instead of the network.
  */
 
 import { demoResponse, isDemoMode } from "@/demo/demoMode";
@@ -58,33 +57,35 @@ export async function requestJson<T>(
 ): Promise<T> {
   const { method = "GET", json, body, signal } = options;
 
+  let response: Response;
   if (isDemoMode()) {
     // Demo mode is hermetic: requests are answered from local fixtures or not
     // at all — an unknown endpoint must never leak out to a real server.
-    const demo = demoResponse(path, method);
-    if (demo) return (await demo.json()) as T;
-    throw new ApiError(
-      `demo mode has no fixture for ${method} ${path} — this is a bug, ` +
-        "please report it",
-    );
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method,
-      signal,
-      ...(body !== undefined ? { body } : {}),
-      ...(json !== undefined
-        ? {
-            body: JSON.stringify(json),
-            headers: { "Content-Type": "application/json" },
-          }
-        : {}),
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new ApiError(`could not reach the server (${String(err)})`);
+    const demo = demoResponse(path, method, json);
+    if (!demo) {
+      throw new ApiError(
+        `demo mode has no fixture for ${method} ${path} — this is a bug, ` +
+          "please report it",
+      );
+    }
+    response = demo;
+  } else {
+    try {
+      response = await fetch(path, {
+        method,
+        signal,
+        ...(body !== undefined ? { body } : {}),
+        ...(json !== undefined
+          ? {
+              body: JSON.stringify(json),
+              headers: { "Content-Type": "application/json" },
+            }
+          : {}),
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      throw new ApiError(`could not reach the server (${String(err)})`);
+    }
   }
 
   let payload: unknown = null;
