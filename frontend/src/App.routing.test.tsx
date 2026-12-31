@@ -78,6 +78,19 @@ describe("application routing", () => {
   });
 });
 
+describe("skip link", () => {
+  it("focuses the content and stays on the current page", async () => {
+    window.location.hash = "#/voice";
+    renderApp();
+    await settle();
+    await userEvent.click(
+      screen.getByRole("link", { name: "Skip to content" }),
+    );
+    expect(screen.getByRole("main")).toHaveFocus();
+    expect(window.location.hash).toBe("#/voice");
+  });
+});
+
 describe("health indicator", () => {
   it("shows 'All systems ready' when both modules are configured", async () => {
     window.location.hash = "#/overview";

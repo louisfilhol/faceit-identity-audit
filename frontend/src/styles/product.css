@@ -11,18 +11,18 @@
   --border-soft: rgba(32, 32, 30, 0.075);
   --text: #232321;
   --text-2: #555550;
-  --muted: #777771;
-  --faint: #9a9a94;
+  --muted: #62625c;
+  --faint: #6e6e68;
   --accent: #e85d2a;
-  --accent-2: #c9491e;
+  --accent-2: #bf431a;
   --accent-soft: #fff0e8;
-  --green: #21875b;
+  --green: #1d7a52;
   --green-soft: #eaf7f0;
-  --red: #c74646;
+  --red: #bd3e3e;
   --red-soft: #fceeee;
-  --amber: #a96518;
+  --amber: #9c5c14;
   --amber-soft: #fff5e2;
-  --blue: #3478c7;
+  --blue: #2d6cb5;
   --blue-soft: #edf5ff;
   --radius: 14px;
   --radius-sm: 9px;
@@ -353,6 +353,11 @@ code {
   max-width: 1420px;
   margin: 0 auto;
   padding: 40px 44px 64px;
+}
+
+/* Focused by the skip link only; the page itself needs no ring. */
+.content:focus {
+  outline: none;
 }
 
 .view {
@@ -939,7 +944,7 @@ select {
 }
 
 input::placeholder {
-  color: #aaa9a3;
+  color: var(--faint);
 }
 
 input:focus,
@@ -1345,6 +1350,10 @@ button.overlap-item:hover {
 }
 
 /* Voice tools */
+.demo-pair {
+  margin: 12px 0 0;
+}
+
 .verify-evidence {
   margin-top: 14px;
   padding: 12px;

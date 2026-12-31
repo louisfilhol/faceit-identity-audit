@@ -73,9 +73,10 @@ need additional space; the app reserves 5 GiB free by default. Use
 
 Want a tour without private data or model downloads? Open
 <http://127.0.0.1:8000/?demo=1#/overview> — demo mode is read-only, clearly
-banner-marked, answered entirely from local synthetic fixtures (requests never
-touch the server), and never activates without the explicit `?demo=1`
-parameter.
+banner-marked, and answered entirely from local synthetic fixtures (requests
+never touch the server). A normal build only enters it with the explicit
+`?demo=1` parameter; a build made with `VITE_DEMO_ONLY=1` is always in demo mode
+and can be hosted as static files, without the backend.
 
 ## Development
 

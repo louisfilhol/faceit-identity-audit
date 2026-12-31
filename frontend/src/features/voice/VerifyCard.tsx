@@ -4,6 +4,7 @@ import { Pill } from "@/components/common/Pill";
 import { Spinner } from "@/components/common/Spinner";
 import { useToast } from "@/components/common/Toast";
 import { verifyPair } from "@/api/voice";
+import { demoInitialComparison } from "@/demo/demoMode";
 import type { VerifyEvidence } from "@/api/types";
 
 const VERDICT_META: Record<
@@ -17,11 +18,13 @@ const VERDICT_META: Record<
 
 export function VerifyCard() {
   const toast = useToast();
-  const [a, setA] = useState("");
-  const [b, setB] = useState("");
+  // Demo mode opens on a finished comparison; null in normal use.
+  const [demo] = useState(demoInitialComparison);
+  const [a, setA] = useState(demo?.a.steamid ?? "");
+  const [b, setB] = useState(demo?.b.steamid ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [evidence, setEvidence] = useState<VerifyEvidence | null>(null);
+  const [evidence, setEvidence] = useState<VerifyEvidence | null>(demo);
 
   const onVerify = async () => {
     const sidA = a.trim();
@@ -112,8 +115,16 @@ export function VerifyCard() {
           <span className="result-note bad">{error}</span>
         ) : null}
       </div>
+      {demo && evidence ? (
+        <p className="card-hint demo-pair">
+          Sample result:{" "}
+          <strong>
+            {evidence.a.nickname} and {evidence.b.nickname}
+          </strong>
+        </p>
+      ) : null}
       {evidence ? (
-        <details className="evidence-details">
+        <details className="evidence-details" open={demo !== null}>
           <summary>Evidence details</summary>
           <div className="verify-evidence">
             <div className="verify-metrics">
