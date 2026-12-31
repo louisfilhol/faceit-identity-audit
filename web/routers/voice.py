@@ -130,14 +130,9 @@ def _run_ingest_job(job_id: str, demo_path: Path) -> None:
         if owns_upload:
             try:
                 if ns is not None and ns["config"].DELETE_FAILED_UPLOADS:
-                    ns["store"].delete_empty_demos_for_path(str(demo_path.resolve()))
-                    ns["cleanup_ingest_artifacts"](
-                        demo_path,
-                        delete_source=True,
-                        force=True,
-                    )
+                    demo_path.unlink(missing_ok=True)
             except Exception:  # noqa: BLE001
-                log.exception("failed to clean artifacts for ingest job %s", job_id)
+                log.exception("failed to delete the upload of ingest job %s", job_id)
 
 
 def _ingest_worker() -> None:
@@ -177,7 +172,7 @@ def _load():
     try:
         import config  # noqa: F401
         from core import linking, storage, store  # noqa: F401
-        from core.pipeline import cleanup_ingest_artifacts, ingest_demo  # noqa: F401
+        from core.pipeline import ingest_demo  # noqa: F401
     except Exception as e:  # noqa: BLE001
         _state["error"] = str(e)
         log.exception("failed to load voice module")
@@ -189,7 +184,6 @@ def _load():
         "store": store,
         "storage": storage,
         "ingest_demo": ingest_demo,
-        "cleanup_ingest_artifacts": cleanup_ingest_artifacts,
     }
     return _state["ns"]
 
@@ -232,12 +226,14 @@ def cleanup_orphaned_uploads() -> None:
     """Remove crash-left upload parts at process startup, before requests run."""
     try:
         import config
+        from core import storage
 
         config.ensure_dirs()
         for part in config.DEMOS_DIR.glob(".upload-*.part"):
             part.unlink(missing_ok=True)
         for part in config.DEMOS_DIR.glob(".*.decompressing"):
             part.unlink(missing_ok=True)
+        storage.remove_abandoned_workdirs(config.WAV_DIR)
     except Exception:  # noqa: BLE001
         log.exception("failed to clean orphaned upload parts")
 

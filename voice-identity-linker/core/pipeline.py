@@ -32,30 +32,22 @@ def demo_fingerprint(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def ensure_dem(demo_path: str | Path) -> Path:
-    """Return a usable .dem path, decompressing .dem.zst / .dem.gz in place.
+def ensure_dem(demo_path: str | Path, workdir: Path) -> Path:
+    """Return a raw .dem path, decompressing .dem.zst / .dem.gz into `workdir`.
 
     FACEIT serves demos compressed as `.dem.zst`; the extractor (csgove) needs
     the raw `.dem`. Uses the `zstd` CLI (like csgove) or gzip, avoiding a heavy
-    Python dependency. Returns the decompressed `.dem` path (cached).
+    Python dependency. A .dem that happens to sit next to the compressed file is
+    ignored: nothing proves it is the same match.
     """
     path = Path(demo_path).resolve()
     supported = {".zst": _decompress_zstd, ".gz": gzip_decompress}
-    if path.suffix not in supported or path.suffix == ".dem":
+    if path.suffix not in supported:
         return path
-    out = path.with_suffix("")
-    if out.exists() and out.stat().st_size > 0:
-        return out
-    storage.require_free_space(out.parent, config.MIN_FREE_DISK_BYTES)
-    temporary = out.with_name(f".{out.name}.decompressing")
-    temporary.unlink(missing_ok=True)
-    try:
-        supported[path.suffix](path, temporary)
-        temporary.replace(out)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
-    log.info("decompressed %s -> %s", path.name, out.name)
+    out = workdir / path.stem
+    storage.require_free_space(workdir, config.MIN_FREE_DISK_BYTES)
+    supported[path.suffix](path, out)
+    log.info("decompressed %s", path.name)
     return out
 
 
@@ -108,23 +100,21 @@ def _copy_with_disk_guard(source, destination, filesystem_path: Path) -> None:
         destination.write(chunk)
 
 
-def cleanup_ingest_artifacts(
-    source_path: str | Path,
-    *,
-    delete_source: bool = False,
-    force: bool = False,
-) -> None:
-    """Apply retention policy to the reproducible artifacts for one ingest."""
-    source = Path(source_path).resolve()
-    working = source.with_suffix("") if source.suffix in {".zst", ".gz"} else source
-    wav_dir = config.WAV_DIR / working.stem
-    if force or config.DELETE_WAV_AFTER_EMBEDDING:
-        storage.remove_tree(wav_dir)
-    if working != source and (force or config.RETAIN_COMPRESSED_DEMO_ONLY):
-        working.unlink(missing_ok=True)
-        working.with_name(f".{working.name}.decompressing").unlink(missing_ok=True)
-    if delete_source:
-        source.unlink(missing_ok=True)
+def _keep_configured_artifacts(source: Path, working: Path, wav_dir: Path) -> None:
+    """Move what the retention settings keep out of the working directory.
+
+    An existing file or directory is never replaced.
+    """
+    kept = []
+    if not config.DELETE_WAV_AFTER_EMBEDDING and wav_dir.exists():
+        kept.append((wav_dir, config.WAV_DIR / working.stem))
+    if working != source and not config.RETAIN_COMPRESSED_DEMO_ONLY:
+        kept.append((working, source.with_suffix("")))
+    for generated, destination in kept:
+        if destination.exists():
+            log.warning("not keeping %s: it already exists", destination)
+        else:
+            shutil.move(generated, destination)
 
 
 def ingest_demo(
@@ -136,49 +126,61 @@ def ingest_demo(
 ) -> tuple[int, ExtractionResult, list[dict]]:
     """Ingest a demo and always apply success/failure retention rules."""
     source_path = Path(demo_path).resolve()
-    working_path = ensure_dem(source_path)
-    succeeded = False
-    try:
-        response = _ingest_demo(
-            working_path,
-            stored_path=source_path,
-            source=source,
-            skip_existing=skip_existing,
-            only_steamids=only_steamids,
-            progress_fn=progress_fn,
-        )
-        # The raw-demo fingerprint may match a differently named or differently
-        # compressed upload. Keep the registered canonical copy and remove this
-        # second physical upload only after processing succeeds.
-        if source == "upload":
-            registered = store.get_demo(response[0])
-            if registered is not None:
-                registered_path = Path(registered.path).resolve()
-                if registered_path != source_path:
-                    demos_dir = config.DEMOS_DIR.resolve()
-                    registered_is_managed = registered_path.parent == demos_dir
-                    current_is_compressed = source_path.suffix in {".zst", ".gz"}
-                    registered_is_compressed = registered_path.suffix in {".zst", ".gz"}
-                    if not registered_is_managed or (
-                        current_is_compressed and not registered_is_compressed
-                    ):
-                        store.update_demo_path(response[0], source, str(source_path))
-                        if registered_is_managed:
-                            registered_path.unlink(missing_ok=True)
-                    elif registered_path.exists():
-                        source_path.unlink(missing_ok=True)
-        succeeded = True
-        return response
-    except Exception:
-        store.delete_empty_demos_for_path(str(source_path))
-        raise
-    finally:
-        cleanup_ingest_artifacts(source_path, force=not succeeded)
+    with storage.private_workdir(config.WAV_DIR) as workdir:
+        working_path = ensure_dem(source_path, workdir)
+        wav_dir = workdir / "wav"
+        try:
+            response = _ingest_demo(
+                working_path,
+                stored_path=source_path,
+                wav_dir=wav_dir,
+                source=source,
+                skip_existing=skip_existing,
+                only_steamids=only_steamids,
+                progress_fn=progress_fn,
+            )
+            if source == "upload":
+                _keep_one_upload(response[0], source_path)
+            _keep_configured_artifacts(source_path, working_path, wav_dir)
+        except Exception:
+            store.delete_empty_demos_for_path(str(source_path))
+            raise
+    return response
+
+
+def _keep_one_upload(demo_id: int, source_path: Path) -> None:
+    """Keep a single physical copy when two uploads contain the same demo.
+
+    The raw-demo fingerprint may match a differently named or differently
+    compressed upload. Only copies stored in DEMOS_DIR by an upload are ever
+    deleted, never a file the user ingested from somewhere else.
+    """
+    registered = store.get_demo(demo_id)
+    if registered is None:
+        return
+    registered_path = Path(registered.path).resolve()
+    demos_dir = config.DEMOS_DIR.resolve()
+    if registered_path == source_path or source_path.parent != demos_dir:
+        return
+    registered_is_upload = (
+        registered.source == "upload" and registered_path.parent == demos_dir
+    )
+    current_is_compressed = source_path.suffix in {".zst", ".gz"}
+    registered_is_compressed = registered_path.suffix in {".zst", ".gz"}
+    if not registered_is_upload or (
+        current_is_compressed and not registered_is_compressed
+    ):
+        store.update_demo_path(demo_id, "upload", str(source_path))
+        if registered_is_upload:
+            registered_path.unlink(missing_ok=True)
+    elif registered_path.exists():
+        source_path.unlink(missing_ok=True)
 
 
 def _ingest_demo(
     demo_path: str | Path,
     stored_path: str | Path,
+    wav_dir: Path,
     source: str = "local",
     skip_existing: bool = True,
     only_steamids: set[str] | None = None,
@@ -230,7 +232,7 @@ def _ingest_demo(
         int(demo_path.stat().st_size * config.EXTRACTION_HEADROOM_FACTOR),
     )
 
-    result = extractor.extract(demo_path, demo_id=demo_id)
+    result = extractor.extract(demo_path, output_dir=wav_dir, demo_id=demo_id)
 
     stats: list[dict] = []
     player_progress = [

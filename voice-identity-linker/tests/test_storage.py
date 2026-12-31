@@ -1,10 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import gzip
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core import pipeline, storage
+import config
+from core import pipeline, storage, store
+
+from tests.helpers import PipelineTestCase
 
 
 class StorageHelpersTest(unittest.TestCase):
@@ -37,57 +44,97 @@ class StorageHelpersTest(unittest.TestCase):
                 storage.require_free_space(".", 60, 41)
 
 
-class PipelineRetentionTest(unittest.TestCase):
-    def _artifacts(self, root: Path):
-        source = root / "match.dem.zst"
-        working = root / "match.dem"
-        wav_dir = root / "wav" / "match"
-        source.write_bytes(b"compressed")
-        working.write_bytes(b"raw")
-        wav_dir.mkdir(parents=True)
-        (wav_dir / "player.wav").write_bytes(b"audio")
-        return source, working, wav_dir
+class IngestArtifactsTest(PipelineTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.source = self.root / "match.dem.gz"
+        self.source.write_bytes(gzip.compress(b"compressed match"))
+        self.neighbour = self.root / "match.dem"
 
-    def test_success_removes_wavs_and_decompressed_copy(self):
+    def test_unrelated_dem_next_to_the_archive_is_neither_used_nor_deleted(self):
+        self.neighbour.write_bytes(b"another match")
+
+        pipeline.ingest_demo(self.source)
+
+        self.assertEqual(self.extracted, [b"compressed match"])
+        self.assertEqual(self.neighbour.read_bytes(), b"another match")
+
+    def test_unrelated_dem_survives_when_decompressed_demos_are_kept(self):
+        self.neighbour.write_bytes(b"another match")
+
+        with patch.object(config, "RETAIN_COMPRESSED_DEMO_ONLY", False):
+            pipeline.ingest_demo(self.source)
+
+        self.assertEqual(self.neighbour.read_bytes(), b"another match")
+
+    def test_success_leaves_only_the_archive(self):
+        pipeline.ingest_demo(self.source)
+
+        self.assertTrue(self.source.exists())
+        self.assertFalse(self.neighbour.exists())
+        self.assertEqual(list(config.WAV_DIR.iterdir()), [])
+
+    def test_retention_settings_keep_the_generated_files(self):
+        with (
+            patch.object(config, "DELETE_WAV_AFTER_EMBEDDING", False),
+            patch.object(config, "RETAIN_COMPRESSED_DEMO_ONLY", False),
+        ):
+            pipeline.ingest_demo(self.source)
+
+        self.assertEqual(self.neighbour.read_bytes(), b"compressed match")
+        self.assertEqual(
+            [path.name for path in (config.WAV_DIR / "match").iterdir()],
+            ["match_nick_player.wav"],
+        )
+
+    def test_failure_removes_generated_files_whatever_the_settings(self):
+        with (
+            patch.object(config, "DELETE_WAV_AFTER_EMBEDDING", False),
+            patch.object(config, "RETAIN_COMPRESSED_DEMO_ONLY", False),
+            patch.object(pipeline, "embedder_ok", side_effect=RuntimeError("failed")),
+            self.assertRaisesRegex(RuntimeError, "failed"),
+        ):
+            pipeline.ingest_demo(self.source)
+
+        self.assertTrue(self.source.exists())
+        self.assertFalse(self.neighbour.exists())
+        self.assertEqual(list(config.WAV_DIR.iterdir()), [])
+
+    def test_duplicate_upload_only_replaces_managed_copies(self):
+        config.ensure_dirs()
+        original = self.root / "original.dem"
+        original.write_bytes(b"compressed match")
+        demo_id, _, _ = pipeline.ingest_demo(original, source="upload")
+        first = config.DEMOS_DIR / "first.dem"
+        first.write_bytes(b"compressed match")
+        second = config.DEMOS_DIR / "second.dem.gz"
+        second.write_bytes(self.source.read_bytes())
+
+        pipeline.ingest_demo(first, source="upload")
+        self.assertEqual(store.get_demo(demo_id).path, str(first))
+        pipeline.ingest_demo(second, source="upload")
+
+        # One upload is kept, the compressed one; the user's own file stays.
+        self.assertEqual(store.get_demo(demo_id).path, str(second))
+        self.assertEqual(list(config.DEMOS_DIR.iterdir()), [second])
+        self.assertTrue(original.exists())
+
+
+class AbandonedWorkdirTest(unittest.TestCase):
+    def test_only_directories_of_dead_processes_are_removed(self):
+        finished = subprocess.Popen([sys.executable, "-c", ""])
+        finished.wait()
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source, working, wav_dir = self._artifacts(root)
-            response = (1, object(), [])
-            with (
-                patch.object(pipeline.config, "WAV_DIR", root / "wav"),
-                patch.object(pipeline.config, "DELETE_WAV_AFTER_EMBEDDING", True),
-                patch.object(pipeline.config, "RETAIN_COMPRESSED_DEMO_ONLY", True),
-                patch.object(pipeline, "ensure_dem", return_value=working),
-                patch.object(pipeline, "_ingest_demo", return_value=response),
-            ):
-                self.assertEqual(pipeline.ingest_demo(source), response)
+            parent = Path(directory)
+            abandoned = parent / f".ingest-{finished.pid}-x"
+            active = parent / f".ingest-{os.getpid()}-x"
+            kept_wavs = parent / "match"
+            for path in (abandoned, active, kept_wavs):
+                path.mkdir()
 
-            self.assertTrue(source.exists())
-            self.assertFalse(working.exists())
-            self.assertFalse(wav_dir.exists())
+            storage.remove_abandoned_workdirs(parent)
 
-    def test_failure_forces_cleanup_even_when_retention_is_disabled(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source, working, wav_dir = self._artifacts(root)
-            with (
-                patch.object(pipeline.config, "WAV_DIR", root / "wav"),
-                patch.object(pipeline.config, "DELETE_WAV_AFTER_EMBEDDING", False),
-                patch.object(pipeline.config, "RETAIN_COMPRESSED_DEMO_ONLY", False),
-                patch.object(pipeline, "ensure_dem", return_value=working),
-                patch.object(
-                    pipeline,
-                    "_ingest_demo",
-                    side_effect=RuntimeError("failed"),
-                ),
-                patch.object(pipeline.store, "delete_empty_demos_for_path"),
-            ):
-                with self.assertRaisesRegex(RuntimeError, "failed"):
-                    pipeline.ingest_demo(source)
-
-            self.assertTrue(source.exists())
-            self.assertFalse(working.exists())
-            self.assertFalse(wav_dir.exists())
+            self.assertEqual(set(parent.iterdir()), {active, kept_wavs})
 
 
 if __name__ == "__main__":

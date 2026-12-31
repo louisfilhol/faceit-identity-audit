@@ -5,7 +5,12 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+WORKDIR_PREFIX = ".ingest-"
 
 
 class InsufficientStorageError(RuntimeError):
@@ -71,10 +76,35 @@ def commit_content_addressed_upload(
     return destination, deduplicated
 
 
-def remove_tree(path: str | Path) -> None:
-    """Remove a known artifact directory if it exists."""
-    target = Path(path)
-    if target.is_dir():
-        shutil.rmtree(target)
-    elif target.exists():
-        target.unlink()
+@contextmanager
+def private_workdir(parent: str | Path) -> Iterator[Path]:
+    """Yield a new directory that belongs to one ingest and is always removed.
+
+    Everything an ingest generates lives here, so cleaning up can never touch a
+    file that existed before.
+    """
+    parent = Path(parent)
+    parent.mkdir(parents=True, exist_ok=True)
+    remove_abandoned_workdirs(parent)
+    with tempfile.TemporaryDirectory(
+        prefix=f"{WORKDIR_PREFIX}{os.getpid()}-", dir=parent
+    ) as directory:
+        yield Path(directory)
+
+
+def remove_abandoned_workdirs(parent: str | Path) -> None:
+    """Delete working directories left by a process that no longer exists."""
+    for workdir in Path(parent).glob(f"{WORKDIR_PREFIX}*"):
+        pid = workdir.name.removeprefix(WORKDIR_PREFIX).split("-")[0]
+        if pid.isdigit() and not _process_exists(int(pid)):
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _process_exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)  # signal 0 only checks that the process exists
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True

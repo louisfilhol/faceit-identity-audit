@@ -22,7 +22,7 @@ from pathlib import Path
 
 import config
 import typer
-from core import embedder, extractor, linking, store
+from core import embedder, extractor, linking, storage, store
 from core.pipeline import demo_fingerprint, ingest_demo
 from core.pipeline import embedder_ok as pipeline_embedder_ok
 from rich.console import Console
@@ -139,23 +139,26 @@ def scan(
         raise typer.Exit(1)
     console.rule(f"[cyan]{demo.name}")
     console.print(f"extracting {demo.name} ...")
-    result = extractor.extract(demo)
-    clip = next((c for c in result.clips if c.steamid == steamid), None)
-    if clip is None:
-        err.print(f"[red]{steamid} not found in this demo.[/] Players present:")
-        for c in sorted(result.clips, key=lambda c: c.duration_sec, reverse=True):
-            err.print(f"  {c.nickname or '-'}  {c.steamid}  ({c.duration_sec:.1f}s)")
-        raise typer.Exit(1)
+    with storage.private_workdir(config.WAV_DIR) as workdir:
+        result = extractor.extract(demo, output_dir=workdir)
+        clip = next((c for c in result.clips if c.steamid == steamid), None)
+        if clip is None:
+            err.print(f"[red]{steamid} not found in this demo.[/] Players present:")
+            for c in sorted(result.clips, key=lambda c: c.duration_sec, reverse=True):
+                err.print(
+                    f"  {c.nickname or '-'}  {c.steamid}  ({c.duration_sec:.1f}s)"
+                )
+            raise typer.Exit(1)
 
-    # --- embed only that player ---------------------------------------------
-    ok, reason = pipeline_embedder_ok(clip.duration_sec)
-    if not ok:
-        err.print(f"[red]cannot verify {clip.nickname or steamid}: {reason}")
-        raise typer.Exit(1)
-    console.print(
-        f"embedding {clip.nickname or steamid} ({clip.duration_sec:.1f}s of voice) ..."
-    )
-    embedded = embedder.embed_file_detailed(clip.path)
+        # --- embed only that player ---------------------------------------------
+        ok, reason = pipeline_embedder_ok(clip.duration_sec)
+        if not ok:
+            err.print(f"[red]cannot verify {clip.nickname or steamid}: {reason}")
+            raise typer.Exit(1)
+        console.print(
+            f"embedding {clip.nickname or steamid} ({clip.duration_sec:.1f}s of voice) ..."
+        )
+        embedded = embedder.embed_file_detailed(clip.path)
     vec = embedded.vector
     used_sec = embedded.speech_seconds
 

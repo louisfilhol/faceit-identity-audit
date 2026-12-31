@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import threading
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 import config
 import numpy as np
 from core import store
-from core.embedder import EmbeddingOutput
 
-from tests.helpers import TempDataTestCase
+from tests.helpers import TempDataTestCase, embedding_output
 
 WRITES_PER_THREAD = 300
 
@@ -69,16 +69,8 @@ class ClipTransactionTest(TempDataTestCase):
     def test_a_clip_that_fails_half_way_stores_nothing(self):
         demo_id = store.add_demo("local", "match.dem")
         store.upsert_player("player")
-        clip = EmbeddingOutput(
-            vector=np.ones(192, dtype=np.float32),
-            chunk_vectors=(np.ones(192, dtype=np.float32), None),  # 2nd is broken
-            chunk_seconds=(30.0, 30.0),
-            speech_seconds=60.0,
-            raw_seconds=60.0,
-            speech_ratio=1.0,
-            preprocessing="none",
-            segment_count=1,
-        )
+        good = embedding_output(windows=2)
+        clip = replace(good, chunk_vectors=(good.vector, None))
 
         with self.assertRaises(AttributeError):
             store.add_clip("player", demo_id, clip)
