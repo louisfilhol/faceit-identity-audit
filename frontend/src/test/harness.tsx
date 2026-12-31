@@ -173,7 +173,6 @@ export const fixtures = {
     {
       steamid: "76561198000000001",
       nickname: "PlayerOne",
-      consent: true,
       clip_count: 5,
       audio_sec: 42,
     },

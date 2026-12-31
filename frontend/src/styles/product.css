@@ -804,8 +804,7 @@ a.kpi {
 
 .tag.added,
 .tag.green,
-.tag.ok,
-.tag.consent-y {
+.tag.ok {
   background: var(--green-soft);
   color: var(--green);
 }
@@ -822,8 +821,7 @@ a.kpi {
   color: var(--amber);
 }
 
-.tag.skip,
-.tag.consent-n {
+.tag.skip {
   background: var(--bg-2);
   color: var(--muted);
 }

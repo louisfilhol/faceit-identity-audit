@@ -6,9 +6,8 @@ This is the product layer from the spec:
 - find_matches(voice_or_steam) → nearest neighbors in the DB
 - cluster_demo(demo_id)        → group voices by similarity, ignore Steam IDs
 
-Consent gating: players without recorded consent are always excluded from
-cross-account search results. The gate covers find_matches only, not storage,
-pair verification, or clustering.
+Every stored player can be compared. A player who opted out has no stored
+voiceprint, and naming them in a query raises store.OptedOutError.
 """
 
 from __future__ import annotations
@@ -35,6 +34,7 @@ def is_same_person(
     be inspected, but it can never produce a definitive speaker verdict.
     """
     threshold = config.DEFAULT_THRESHOLD if threshold is None else threshold
+    store.require_not_opted_out(steamid_a, steamid_b)
     embs_a = store.embeddings_for(steamid_a)
     embs_b = store.embeddings_for(steamid_b)
     if not embs_a or not embs_b:
@@ -196,13 +196,12 @@ def find_matches(
 ) -> list[MatchResult]:
     """Top-k nearest embeddings to `query_vector` by cosine similarity."""
     threshold = config.DEFAULT_THRESHOLD if threshold is None else threshold
-    idx = store._build_index()  # steamid -> mean vec
     results: list[MatchResult] = []
-    for sid, vec in idx.items():
+    for sid, vec in store.mean_vectors().items():
         if exclude and sid == exclude:
             continue
         player = store.get_player(sid)
-        if player is None or not player.consent:
+        if player is None:  # opted out while this search was running
             continue
         score = embedder.cosine(query_vector, vec)
         results.append(
@@ -212,7 +211,6 @@ def find_matches(
                 score=score,
                 clip_count=sum(e.clip_count for e in store.embeddings_for(sid)),
                 audio_sec=sum(e.audio_sec for e in store.embeddings_for(sid)),
-                consent=player.consent,
             )
         )
     results.sort(key=lambda r: r.score, reverse=True)
@@ -223,10 +221,32 @@ def find_matches(
 def find_matches_for_player(
     steamid: str, k: int = 10, threshold: float | None = None
 ) -> list[MatchResult]:
+    store.require_not_opted_out(steamid)
     v = store.mean_vector(steamid)
     if v is None:
         return []
     return find_matches(v, k=k, threshold=threshold, exclude=steamid)
+
+
+def compare_with_matches(
+    steamid: str, k: int = 10, threshold: float | None = None
+) -> list[tuple[MatchResult, VerifyResult]]:
+    """Find the closest voices and the detailed evidence for each of them.
+
+    A candidate who opts out during the search is left out of the results.
+    """
+    compared = []
+    for match in find_matches_for_player(steamid, k=k, threshold=threshold):
+        try:
+            evidence = is_same_person(steamid, match.steamid, threshold=threshold)
+        except store.OptedOutError as e:
+            if e.steamid == steamid:
+                raise
+            continue
+        if evidence is not None:
+            compared.append((match, evidence))
+    store.require_not_opted_out(steamid)
+    return compared
 
 
 def cluster_demo(demo_id: int, threshold: float | None = None) -> list[list[str]]:

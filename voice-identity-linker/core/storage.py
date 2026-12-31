@@ -3,9 +3,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+
+WORKDIR_PREFIX = ".ingest-"
 
 
 class InsufficientStorageError(RuntimeError):
@@ -71,10 +77,56 @@ def commit_content_addressed_upload(
     return destination, deduplicated
 
 
-def remove_tree(path: str | Path) -> None:
-    """Remove a known artifact directory if it exists."""
-    target = Path(path)
-    if target.is_dir():
-        shutil.rmtree(target)
-    elif target.exists():
-        target.unlink()
+@contextmanager
+def private_workdir(parent: str | Path) -> Iterator[Path]:
+    """Yield a new directory that belongs to one ingest and is always removed.
+
+    Everything an ingest generates lives here, so cleaning up can never touch a
+    file that existed before. The directory stays locked while it is in use; the
+    system releases the lock when the process ends, even if it is killed.
+    """
+    parent = Path(parent)
+    parent.mkdir(parents=True, exist_ok=True)
+    remove_abandoned_workdirs(parent)
+    with _open_directory(parent) as parent_fd:
+        # Held until the new directory is locked, so no sweep runs in between.
+        fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        workdir = Path(tempfile.mkdtemp(prefix=WORKDIR_PREFIX, dir=parent))
+        workdir_fd = os.open(workdir, os.O_RDONLY)
+        fcntl.flock(workdir_fd, fcntl.LOCK_EX)
+    try:
+        yield workdir
+    finally:
+        try:
+            shutil.rmtree(workdir)
+        finally:
+            os.close(workdir_fd)
+
+
+def remove_abandoned_workdirs(parent: str | Path) -> None:
+    """Delete the working directories of killed processes, never one in use."""
+    with _open_directory(parent) as parent_fd:
+        fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        for workdir in Path(parent).glob(f"{WORKDIR_PREFIX}*"):
+            try:
+                with _open_directory(workdir) as fd:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    shutil.rmtree(workdir)
+            except (BlockingIOError, FileNotFoundError):
+                continue  # in use, or its ingest just finished
+
+
+@contextmanager
+def _open_directory(path: str | Path) -> Iterator[int]:
+    """Yield a file descriptor for a directory; closing it releases its lock."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def delete_player_wavs(parent: str | Path, steamid: str) -> None:
+    """Delete the retained voice recordings of one player."""
+    for wav in Path(parent).glob(f"*/*_{steamid}.wav"):
+        wav.unlink(missing_ok=True)

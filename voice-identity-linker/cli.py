@@ -4,12 +4,13 @@
 
 Commands:
   ingest   <dem|dir>      Extract + embed a demo (or all demos in a dir).
-  embed-all                Embed any already-extracted WAVs not yet in the DB.
   verify   <steamA> <steamB>   Compare same-speaker evidence for two accounts.
   match    <steamid>       Find all accounts matching this voice.
   cluster  <demo_id>       Group voices in a demo by similarity.
-  players                  List known players + consent status.
-  consent  <steamid> --grant/--revoke  Set consent.
+  players                  List known players.
+  opt-out  <steamid>       Delete a player's data and skip them from now on.
+  opt-in   <steamid>       Remove a player from the exclusion list.
+  opt-outs                 List the players who opted out.
   tune                     Sweep threshold over eval/pairs, report EER.
   generate-pairs           Build a reviewable pair manifest from the DB.
   vad-impact               Compare raw and Silero-VAD pair scores.
@@ -18,12 +19,14 @@ Commands:
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import config
 import typer
-from core import embedder, extractor, linking, store
-from core.pipeline import demo_fingerprint, ingest_demo
+from core import embedder, extractor, linking, storage, store
+from core.pipeline import EmbeddingFailedError, demo_fingerprint, ingest_demo
 from core.pipeline import embedder_ok as pipeline_embedder_ok
 from rich.console import Console
 from rich.table import Table
@@ -39,6 +42,16 @@ def _setup_logging(verbose: bool):
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+
+
+@contextmanager
+def _explain_opt_out() -> Iterator[None]:
+    """Turn a refused comparison into a clean message and exit code."""
+    try:
+        yield
+    except store.OptedOutError as e:
+        err.print(f"[red]{e}: no voiceprint is stored and none can be compared.")
+        raise typer.Exit(1)
 
 
 @app.callback()
@@ -67,13 +80,19 @@ def ingest(
         raise typer.Exit(1)
 
     only_set = set(s.strip() for s in only.split(",")) if only else None
+    failed = 0
     for dem in dem_files:
         console.rule(f"[cyan]{dem.name}")
-        demo_id, _result, stats = ingest_demo(
-            dem,
-            source=source,
-            only_steamids=only_set,
-        )
+        try:
+            demo_id, _result, stats = ingest_demo(
+                dem,
+                source=source,
+                only_steamids=only_set,
+            )
+        except EmbeddingFailedError as e:
+            err.print(f"[red]{dem.name}: {e}")
+            failed += 1
+            continue
         table = Table(title=f"demo #{demo_id} ingest", show_lines=False)
         table.add_column("player")
         table.add_column("steamid")
@@ -89,6 +108,8 @@ def ingest(
         console.print(table)
         embedded = sum(1 for s in stats if s["status"] == "embedded")
         console.print(f"[green]{embedded} embedded, {len(stats)} players total.")
+    if failed:
+        raise typer.Exit(1)
 
 
 # --- verify / match / cluster ----------------------------------------------
@@ -124,6 +145,8 @@ def scan(
             "[red]no reference player: pass --ref <steamid> or set REF_STEAMID in .env"
         )
         raise typer.Exit(2)
+    with _explain_opt_out():
+        store.require_not_opted_out(ref, steamid)
     ref_vec = store.mean_vector(ref)
     ref_player = store.get_player(ref)
     if ref_vec is None:
@@ -139,62 +162,50 @@ def scan(
         raise typer.Exit(1)
     console.rule(f"[cyan]{demo.name}")
     console.print(f"extracting {demo.name} ...")
-    result = extractor.extract(demo)
-    clip = next((c for c in result.clips if c.steamid == steamid), None)
-    if clip is None:
-        err.print(f"[red]{steamid} not found in this demo.[/] Players present:")
-        for c in sorted(result.clips, key=lambda c: c.duration_sec, reverse=True):
-            err.print(f"  {c.nickname or '-'}  {c.steamid}  ({c.duration_sec:.1f}s)")
-        raise typer.Exit(1)
+    with storage.private_workdir(config.WAV_DIR) as workdir:
+        result = extractor.extract(demo, output_dir=workdir / "wav")
+        clip = next((c for c in result.clips if c.steamid == steamid), None)
+        if clip is None:
+            err.print(f"[red]{steamid} not found in this demo.[/] Players present:")
+            opted_out = {sid for sid, _ in store.opted_out_players()}
+            present = [c for c in result.clips if c.steamid not in opted_out]
+            for c in sorted(present, key=lambda c: c.duration_sec, reverse=True):
+                err.print(
+                    f"  {c.nickname or '-'}  {c.steamid}  ({c.duration_sec:.1f}s)"
+                )
+            raise typer.Exit(1)
 
-    # --- embed only that player ---------------------------------------------
-    ok, reason = pipeline_embedder_ok(clip.duration_sec)
-    if not ok:
-        err.print(f"[red]cannot verify {clip.nickname or steamid}: {reason}")
-        raise typer.Exit(1)
-    console.print(
-        f"embedding {clip.nickname or steamid} ({clip.duration_sec:.1f}s of voice) ..."
-    )
-    embedded = embedder.embed_file_detailed(clip.path)
+        # --- embed only that player ---------------------------------------------
+        ok, reason = pipeline_embedder_ok(clip.duration_sec)
+        if not ok:
+            err.print(f"[red]cannot verify {clip.nickname or steamid}: {reason}")
+            raise typer.Exit(1)
+        console.print(
+            f"embedding {clip.nickname or steamid} ({clip.duration_sec:.1f}s of voice) ..."
+        )
+        embedded = embedder.embed_file_detailed(clip.path)
     vec = embedded.vector
     used_sec = embedded.speech_seconds
 
     # --- compare + optionally persist ----------------------------------------
     score = embedder.cosine(vec, ref_vec)
-    if persist:
-        demo_id = store.add_demo(
-            "local", str(demo.resolve()), fingerprint=demo_fingerprint(demo)
-        )
-        store.upsert_player(steamid=steamid, nickname=clip.nickname)
-        already_stored = any(
-            item.demo_id == demo_id for item in store.embeddings_for(steamid)
-        )
-        if not already_stored:
-            for vector, chunk_sec in zip(
-                embedded.chunk_vectors, embedded.chunk_seconds, strict=True
-            ):
-                raw_chunk_sec = (
-                    embedded.raw_seconds * chunk_sec / embedded.speech_seconds
-                    if embedded.speech_seconds
-                    else 0.0
-                )
-                store.add_embedding(
-                    steamid=steamid,
-                    demo_id=demo_id,
-                    vector=vector,
-                    clip_count=1,
-                    audio_sec=chunk_sec,
-                    preprocessing=embedded.preprocessing,
-                    raw_audio_sec=raw_chunk_sec,
-                    speech_ratio=embedded.speech_ratio,
-                )
+    distribution = None
+    with _explain_opt_out():  # someone may have opted out while embedding
+        store.require_not_opted_out(ref, steamid)
+        if persist:
+            store.add_clip(
+                steamid,
+                embedded,
+                source="local",
+                path=str(demo.resolve()),
+                fingerprint=demo_fingerprint(demo),
+                nickname=clip.nickname,
+            )
+            distribution = linking.is_same_person(ref, steamid, threshold=threshold)
 
     ref_name = ref_player.nickname if ref_player else ref
     console.print()
     console.print(f"  {ref_name} ({ref})  vs  {clip.nickname or steamid} ({steamid})")
-    distribution = (
-        linking.is_same_person(ref, steamid, threshold=threshold) if persist else None
-    )
     if distribution is not None:
         color = (
             "green"
@@ -232,7 +243,8 @@ def verify(
     threshold: float = typer.Option(config.DEFAULT_THRESHOLD, help="Cosine threshold"),
 ):
     """Compare same-speaker evidence for two accounts."""
-    res = linking.is_same_person(steamid_a, steamid_b, threshold=threshold)
+    with _explain_opt_out():
+        res = linking.is_same_person(steamid_a, steamid_b, threshold=threshold)
     if res is None:
         err.print("[red]one or both players have no embedding yet.")
         raise typer.Exit(1)
@@ -270,7 +282,8 @@ def match(
     threshold: float = typer.Option(config.DEFAULT_THRESHOLD),
 ):
     """Find all accounts whose voice matches this player."""
-    results = linking.find_matches_for_player(steamid, k=k, threshold=threshold)
+    with _explain_opt_out():
+        results = linking.compare_with_matches(steamid, k=k, threshold=threshold)
     if not results:
         err.print(f"[red]no embedding for {steamid} (or no other players).")
         raise typer.Exit(1)
@@ -280,10 +293,8 @@ def match(
     table.add_column("steamid")
     table.add_column("score", justify="right")
     table.add_column("verdict")
-    for i, r in enumerate(results, 1):
-        evidence = linking.is_same_person(steamid, r.steamid, threshold=threshold)
-        verdict = evidence.verdict if evidence else "inconclusive"
-        shown_score = evidence.score if evidence else r.score
+    for i, (r, evidence) in enumerate(results, 1):
+        verdict = evidence.verdict
         color = (
             "green"
             if verdict == "same"
@@ -295,7 +306,7 @@ def match(
             str(i),
             str(r.nickname or "-"),
             r.steamid,
-            f"[{color}]{shown_score:.4f}[/]",
+            f"[{color}]{evidence.score:.4f}[/]",
             verdict.upper(),
         )
     console.print(table)
@@ -317,7 +328,7 @@ def cluster(
         console.print(f"  group {i}: {', '.join(names)}")
 
 
-# --- players / consent ------------------------------------------------------
+# --- players / opt-out ------------------------------------------------------
 
 
 @app.command()
@@ -326,7 +337,6 @@ def players():
     table = Table(title="players")
     table.add_column("nickname")
     table.add_column("steamid")
-    table.add_column("consent")
     table.add_column("clips", justify="right")
     for p in store.all_players():
         embs = store.embeddings_for(p.steamid)
@@ -334,25 +344,43 @@ def players():
         table.add_row(
             str(p.nickname or "-"),
             p.steamid,
-            "yes" if p.consent else "[dim]no[/]",
             f"{len(embs)} ({secs:.0f}s)",
         )
     console.print(table)
 
 
-@app.command()
-def consent(
-    steamid: str = typer.Argument(...),
-    grant: bool = typer.Option(False, "--grant", help="grant consent"),
-    revoke: bool = typer.Option(False, "--revoke", help="revoke consent"),
-    basis: str = typer.Option("explicit", help="lawful basis note"),
-):
-    """Set or revoke a player's consent."""
-    if grant == revoke:
-        err.print("[red]pass exactly one of --grant / --revoke")
+@app.command("opt-out")
+def opt_out(steamid: str = typer.Argument(..., help="SteamID64, even if unknown")):
+    """Delete a player's voiceprints and data, and skip them in later ingests."""
+    try:
+        deleted = store.opt_out(steamid)
+    except ValueError as e:
+        err.print(f"[red]{e}")
         raise typer.Exit(2)
-    store.set_consent(steamid, granted=grant, basis=basis)
-    console.print(f"[green]consent {'granted' if grant else 'revoked'} for {steamid}")
+    console.print(
+        f"[green]{steamid} opted out[/]: {deleted} voiceprint(s) deleted, "
+        "later ingests will skip them"
+    )
+
+
+@app.command("opt-in")
+def opt_in(steamid: str = typer.Argument(...)):
+    """Remove a player from the exclusion list. Deleted data is not restored."""
+    if not store.opt_in(steamid):
+        err.print(f"[red]{steamid} is not on the exclusion list")
+        raise typer.Exit(1)
+    console.print(f"[green]{steamid} can be ingested again")
+
+
+@app.command("opt-outs")
+def opt_outs():
+    """List the players who opted out."""
+    table = Table(title="opted out")
+    table.add_column("steamid")
+    table.add_column("since (UTC)")
+    for steamid, since in store.opted_out_players():
+        table.add_row(steamid, since)
+    console.print(table)
 
 
 # --- tune -------------------------------------------------------------------

@@ -24,15 +24,16 @@ The dashboard uses **Signals** as its short product label.
   speaker embeddings, similarity search, and conservative `same`, `different`,
   or `inconclusive` results.
 - **Engineering for reliability and privacy:** automated tests and CI, bounded
-  uploads, local-first storage, consent-aware matching, synthetic demo data, and
+  uploads, local-first storage, per-player voice opt-out, synthetic demo data, and
   checks that prevent credentials or private artifacts from entering Git.
 
-> **Responsible-use notice:** This project is for education and authorized,
-> lawful investigations. Comply with FACEIT's Terms of Service and applicable
-> privacy/biometric laws, obtain consent or another valid legal basis, minimize
-> retained data, and never use results to harass, dox, or publicly accuse a
-> player. Voice similarity and friendship overlap are supporting signals, not
-> proof of identity. The software is provided without warranty.
+> **Responsible use:** Voice similarity and friendship overlap are signals, not
+> proof of identity. Never use them to harass, dox, or publicly accuse a player.
+> By default the voice component stores a voiceprint, on your machine only, for
+> every player in a demo you ingest, without asking them;
+> [a player can be opted out](voice-identity-linker/README.md#who-is-processed-and-how-to-opt-someone-out).
+> You are responsible for following the laws and terms of service that apply to
+> you. The software is provided without warranty.
 
 ## Architecture
 
@@ -137,7 +138,7 @@ a score outside an uncertainty band before returning a definitive result. In
 all other cases it returns `inconclusive`. The tools in
 [`voice-identity-linker/eval`](voice-identity-linker/eval) can generate
 same-speaker and different-speaker pairs, compare VAD policies, and tune a
-threshold on a separate, consented dataset.
+threshold on a separate, labelled dataset.
 
 Other important limitations:
 
@@ -167,7 +168,7 @@ template is [.env.example](voice-identity-linker/.env.example).
 | `DELETE_WAV_AFTER_EMBEDDING` | `1` | Remove reproducible WAVs after embedding |
 | `RETAIN_COMPRESSED_DEMO_ONLY` | `1` | Remove decompressed copies of compressed demos |
 | `MODEL_NAME` | SpeechBrain ECAPA | Hugging Face speaker model identifier |
-| `DEFAULT_THRESHOLD` | `0.5` | Local starting threshold; tune on consented held-out data |
+| `DEFAULT_THRESHOLD` | `0.5` | Local starting threshold; tune on labelled held-out data |
 | `VAD_ENABLED` | `1` | Strip non-speech with Silero VAD |
 | `HF_HUB_OFFLINE` | `0` in `run.sh` | Set to `1` only after the model is cached |
 | `PORT` | `8000` | Web server port |
@@ -254,7 +255,7 @@ Cloudflare policy. See the [friends troubleshooting section](friends-monitor/REA
 
 **Can results prove multi-accounting?** No. Friendship overlap and speaker
 similarity can be wrong or misleading. Require repeated independent evidence,
-respect consent, and never publish an automated accusation.
+and never publish an automated accusation.
 
 ## License and third-party software
 

@@ -20,6 +20,6 @@ body:
     id: privacy
     attributes:
       label: Privacy and abuse considerations
-      description: Describe data collection, retention, consent, and misuse risks.
+      description: Describe data collection, retention, opt-out, and misuse risks.
     validations:
       required: true

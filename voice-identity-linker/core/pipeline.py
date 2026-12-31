@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import logging
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -23,6 +24,10 @@ from core.models import ExtractionResult
 log = logging.getLogger(__name__)
 
 
+class EmbeddingFailedError(RuntimeError):
+    """Every voice that should have been embedded failed."""
+
+
 def demo_fingerprint(path: str | Path) -> str:
     """Return a content hash so duplicate ingests do not multiply evidence."""
     digest = hashlib.sha256()
@@ -32,30 +37,22 @@ def demo_fingerprint(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def ensure_dem(demo_path: str | Path) -> Path:
-    """Return a usable .dem path, decompressing .dem.zst / .dem.gz in place.
+def ensure_dem(demo_path: str | Path, workdir: Path) -> Path:
+    """Return a raw .dem path, decompressing .dem.zst / .dem.gz into `workdir`.
 
     FACEIT serves demos compressed as `.dem.zst`; the extractor (csgove) needs
     the raw `.dem`. Uses the `zstd` CLI (like csgove) or gzip, avoiding a heavy
-    Python dependency. Returns the decompressed `.dem` path (cached).
+    Python dependency. A .dem that happens to sit next to the compressed file is
+    ignored: nothing proves it is the same match.
     """
     path = Path(demo_path).resolve()
     supported = {".zst": _decompress_zstd, ".gz": gzip_decompress}
-    if path.suffix not in supported or path.suffix == ".dem":
+    if path.suffix not in supported:
         return path
-    out = path.with_suffix("")
-    if out.exists() and out.stat().st_size > 0:
-        return out
-    storage.require_free_space(out.parent, config.MIN_FREE_DISK_BYTES)
-    temporary = out.with_name(f".{out.name}.decompressing")
-    temporary.unlink(missing_ok=True)
-    try:
-        supported[path.suffix](path, temporary)
-        temporary.replace(out)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
-    log.info("decompressed %s -> %s", path.name, out.name)
+    out = workdir / path.stem
+    storage.require_free_space(workdir, config.MIN_FREE_DISK_BYTES)
+    supported[path.suffix](path, out)
+    log.info("decompressed %s", path.name)
     return out
 
 
@@ -108,79 +105,103 @@ def _copy_with_disk_guard(source, destination, filesystem_path: Path) -> None:
         destination.write(chunk)
 
 
-def cleanup_ingest_artifacts(
-    source_path: str | Path,
-    *,
-    delete_source: bool = False,
-    force: bool = False,
-) -> None:
-    """Apply retention policy to the reproducible artifacts for one ingest."""
-    source = Path(source_path).resolve()
-    working = source.with_suffix("") if source.suffix in {".zst", ".gz"} else source
-    wav_dir = config.WAV_DIR / working.stem
-    if force or config.DELETE_WAV_AFTER_EMBEDDING:
-        storage.remove_tree(wav_dir)
-    if working != source and (force or config.RETAIN_COMPRESSED_DEMO_ONLY):
-        working.unlink(missing_ok=True)
-        working.with_name(f".{working.name}.decompressing").unlink(missing_ok=True)
-    if delete_source:
-        source.unlink(missing_ok=True)
+def _keep_configured_artifacts(source: Path, working: Path, wav_dir: Path) -> None:
+    """Move what the retention settings keep out of the working directory.
+
+    An existing file or directory is never replaced.
+    """
+    kept = []
+    if not config.DELETE_WAV_AFTER_EMBEDDING and wav_dir.exists():
+        kept.append((wav_dir, config.WAV_DIR / working.stem))
+    if working != source and not config.RETAIN_COMPRESSED_DEMO_ONLY:
+        kept.append((working, source.with_suffix("")))
+    for generated, destination in kept:
+        if destination.exists():
+            log.warning("not keeping %s: it already exists", destination)
+        else:
+            shutil.move(generated, destination)
+    # After the move: a player who opts out during this ingest is caught either
+    # here or by the deletion in store.opt_out.
+    for steamid, _ in store.opted_out_players():
+        storage.delete_player_wavs(config.WAV_DIR, steamid)
 
 
 def ingest_demo(
     demo_path: str | Path,
     source: str = "local",
-    skip_existing: bool = True,
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
+    web_upload: bool = False,
 ) -> tuple[int, ExtractionResult, list[dict]]:
-    """Ingest a demo and always apply success/failure retention rules."""
+    """Ingest a demo and always apply success/failure retention rules.
+
+    `web_upload` is only for the web layer: it allows deleting `demo_path` when
+    another upload of the same match is already kept.
+    """
+    if web_upload:
+        source = "upload"
     source_path = Path(demo_path).resolve()
-    working_path = ensure_dem(source_path)
-    succeeded = False
-    try:
-        response = _ingest_demo(
-            working_path,
-            stored_path=source_path,
-            source=source,
-            skip_existing=skip_existing,
-            only_steamids=only_steamids,
-            progress_fn=progress_fn,
-        )
-        # The raw-demo fingerprint may match a differently named or differently
-        # compressed upload. Keep the registered canonical copy and remove this
-        # second physical upload only after processing succeeds.
-        if source == "upload":
-            registered = store.get_demo(response[0])
-            if registered is not None:
-                registered_path = Path(registered.path).resolve()
-                if registered_path != source_path:
-                    demos_dir = config.DEMOS_DIR.resolve()
-                    registered_is_managed = registered_path.parent == demos_dir
-                    current_is_compressed = source_path.suffix in {".zst", ".gz"}
-                    registered_is_compressed = registered_path.suffix in {".zst", ".gz"}
-                    if not registered_is_managed or (
-                        current_is_compressed and not registered_is_compressed
-                    ):
-                        store.update_demo_path(response[0], source, str(source_path))
-                        if registered_is_managed:
-                            registered_path.unlink(missing_ok=True)
-                    elif registered_path.exists():
-                        source_path.unlink(missing_ok=True)
-        succeeded = True
-        return response
-    except Exception:
-        store.delete_empty_demos_for_path(str(source_path))
-        raise
-    finally:
-        cleanup_ingest_artifacts(source_path, force=not succeeded)
+    with storage.private_workdir(config.WAV_DIR) as workdir:
+        working_path = ensure_dem(source_path, workdir)
+        wav_dir = workdir / "wav"
+        try:
+            response = _ingest_demo(
+                working_path,
+                stored_path=source_path,
+                wav_dir=wav_dir,
+                source=source,
+                only_steamids=only_steamids,
+                progress_fn=progress_fn,
+            )
+            if web_upload:
+                _keep_one_upload(response[0], source_path)
+            _keep_configured_artifacts(source_path, working_path, wav_dir)
+        except Exception:
+            store.delete_empty_demos_for_path(str(source_path))
+            raise
+    return response
+
+
+def _keep_one_upload(demo_id: int, source_path: Path) -> None:
+    """Keep a single physical copy when two uploads contain the same demo.
+
+    The raw-demo fingerprint may match a differently named or differently
+    compressed upload. Only copies made by the web layer are ever deleted, never
+    a file the user put in DEMOS_DIR or ingested from somewhere else.
+    """
+    registered = store.get_demo(demo_id)
+    if registered is None:
+        return
+    registered_path = Path(registered.path).resolve()
+    if registered_path == source_path or not _is_web_copy(source_path):
+        return
+    registered_is_upload = registered.source == "upload" and _is_web_copy(
+        registered_path
+    )
+    current_is_compressed = source_path.suffix in {".zst", ".gz"}
+    registered_is_compressed = registered_path.suffix in {".zst", ".gz"}
+    if not registered_is_upload or (
+        current_is_compressed and not registered_is_compressed
+    ):
+        store.update_demo_path(demo_id, "upload", str(source_path))
+        if registered_is_upload:
+            registered_path.unlink(missing_ok=True)
+    elif registered_path.exists():
+        source_path.unlink(missing_ok=True)
+
+
+def _is_web_copy(path: Path) -> bool:
+    """True for files named by storage.commit_content_addressed_upload."""
+    return path.parent == config.DEMOS_DIR.resolve() and bool(
+        re.fullmatch(r"[0-9a-f]{64}\.dem(\.zst|\.gz)?", path.name)
+    )
 
 
 def _ingest_demo(
     demo_path: str | Path,
     stored_path: str | Path,
+    wav_dir: Path,
     source: str = "local",
-    skip_existing: bool = True,
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
 ) -> tuple[int, ExtractionResult, list[dict]]:
@@ -190,14 +211,16 @@ def _ingest_demo(
     `only_steamids` if given (the others are extracted to WAV but not embedded,
     which is the fast path for "check this one SteamID against a known voice").
     Short clips are skipped with a logged reason. Players are upserted with
-    their observed nickname.
+    their observed nickname, except those who opted out: nothing about them is
+    embedded or stored.
     """
     demo_path = Path(demo_path).resolve()
-    demo_id = store.add_demo(
-        source,
-        str(Path(stored_path).resolve()),
-        fingerprint=demo_fingerprint(demo_path),
-    )
+    demo = {
+        "source": source,
+        "path": str(Path(stored_path).resolve()),
+        "fingerprint": demo_fingerprint(demo_path),
+    }
+    demo_id = store.add_demo(**demo)
 
     def report(
         phase: str,
@@ -230,7 +253,7 @@ def _ingest_demo(
         int(demo_path.stat().st_size * config.EXTRACTION_HEADROOM_FACTOR),
     )
 
-    result = extractor.extract(demo_path, demo_id=demo_id)
+    result = extractor.extract(demo_path, output_dir=wav_dir, demo_id=demo_id)
 
     stats: list[dict] = []
     player_progress = [
@@ -296,25 +319,25 @@ def _ingest_demo(
                 }
             )
             continue
-        store.upsert_player(
-            steamid=clip.steamid,
-            nickname=clip.nickname,
-        )
+        opted_out_stat = {
+            "steamid": clip.steamid,
+            "nickname": clip.nickname,
+            "status": "skipped_opted_out",
+            "audio_sec": clip.duration_sec,
+        }
+        try:
+            store.upsert_player(
+                steamid=clip.steamid,
+                nickname=clip.nickname,
+            )
+        except store.OptedOutError:
+            finish(opted_out_stat)
+            continue
         # Skip embedding if this player already has a voiceprint from this demo.
-        if skip_existing:
-            existing = [
-                e for e in store.embeddings_for(clip.steamid) if e.demo_id == demo_id
-            ]
-            if existing:
-                finish(
-                    {
-                        "steamid": clip.steamid,
-                        "nickname": clip.nickname,
-                        "status": "skipped",
-                        "audio_sec": clip.duration_sec,
-                    }
-                )
-                continue
+        already_stored_stat = {**opted_out_stat, "status": "skipped"}
+        if any(e.demo_id == demo_id for e in store.embeddings_for(clip.steamid)):
+            finish(already_stored_stat)
+            continue
 
         ok, reason = embedder_ok(clip.duration_sec)
         if not ok:
@@ -337,24 +360,12 @@ def _ingest_demo(
 
         try:
             embedded = embedder.embed_file_detailed(clip.path)
-            for vector, chunk_sec in zip(
-                embedded.chunk_vectors, embedded.chunk_seconds, strict=True
-            ):
-                raw_chunk_sec = (
-                    embedded.raw_seconds * chunk_sec / embedded.speech_seconds
-                    if embedded.speech_seconds
-                    else 0.0
-                )
-                store.add_embedding(
-                    steamid=clip.steamid,
-                    demo_id=demo_id,
-                    vector=vector,
-                    clip_count=1,
-                    audio_sec=chunk_sec,
-                    preprocessing=embedded.preprocessing,
-                    raw_audio_sec=raw_chunk_sec,
-                    speech_ratio=embedded.speech_ratio,
-                )
+            demo_id, stored = store.add_clip(
+                clip.steamid, embedded, nickname=clip.nickname, **demo
+            )
+            if not stored:  # by another ingest of this demo, in the meantime
+                finish(already_stored_stat)
+                continue
             log.info(
                 "embedded %s (%.1fs speech, %.0f%% retained by %s)",
                 clip.nickname or clip.steamid,
@@ -374,6 +385,18 @@ def _ingest_demo(
                     "clip_count": len(embedded.chunk_vectors),
                 }
             )
+        except store.OptedOutError:  # opted out while being embedded
+            finish(opted_out_stat)
+        except embedder.NotEnoughSpeechError as e:
+            finish(
+                {
+                    "steamid": clip.steamid,
+                    "nickname": clip.nickname,
+                    "status": "skipped_short",
+                    "audio_sec": clip.duration_sec,
+                    "reason": str(e),
+                }
+            )
         except Exception as e:
             log.exception("failed to embed %s", clip.path)
             finish(
@@ -386,6 +409,14 @@ def _ingest_demo(
                 }
             )
 
+    # A demo where everyone was skipped is a normal result. One where voices were
+    # tried and none worked means the model or its setup is broken.
+    failures = [stat for stat in stats if stat["status"] == "error"]
+    if failures and not any(stat["status"] == "embedded" for stat in stats):
+        raise EmbeddingFailedError(
+            f"no voice could be embedded ({len(failures)} failed): "
+            f"{failures[0]['reason']}"
+        )
     return demo_id, result, stats
 
 

@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
-import importlib
-import os
 import unittest
 from datetime import datetime
 from unittest.mock import patch
 
 import numpy as np
-from core import linking
-from core.models import Embedding, Player
+from core import linking, store
+from core.models import Embedding
+
+from tests.helpers import TempDataTestCase
 
 
 def emb(
@@ -39,6 +39,7 @@ class VerificationDistributionTests(unittest.TestCase):
             return a if steamid == "a" else b if steamid == "b" else []
 
         with (
+            patch.object(linking.store, "require_not_opted_out"),
             patch.object(linking.store, "embeddings_for", side_effect=embeddings_for),
             patch.object(
                 linking.store,
@@ -125,27 +126,39 @@ class VerificationDistributionTests(unittest.TestCase):
         self.assertEqual(result.same_pair_fraction, 0.0)
 
 
-class ConsentGateTests(unittest.TestCase):
-    def test_investigative_mode_env_does_not_bypass_consent(self):
-        players = {
-            "consented": Player(steamid="consented", nickname=None, consent=True),
-            "refused": Player(steamid="refused", nickname=None, consent=False),
-        }
-        vector = np.asarray([1, 0], dtype=np.float32)
-        index = dict.fromkeys([*players, "unknown"], vector)
+class StoredPlayersTest(TempDataTestCase):
+    """Queries against a real database holding three players in one demo."""
 
-        # Reload so config reads the variable, then restore the clean module.
-        self.addCleanup(importlib.reload, linking.config)
-        with (
-            patch.dict(os.environ, {"INVESTIGATIVE_MODE": "1"}),
-            patch.object(linking.store, "_build_index", return_value=index),
-            patch.object(linking.store, "get_player", side_effect=players.get),
-            patch.object(linking.store, "embeddings_for", return_value=[]),
+    PLAYERS = [f"7656119800000000{n}" for n in range(3)]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.demo_id = store.add_demo("local", "match.dem")
+        for steamid in self.PLAYERS:
+            store.upsert_player(steamid)
+            store.add_embedding(steamid, self.demo_id, np.ones(192), audio_sec=30.0)
+
+    def test_every_player_is_compared_by_default(self):
+        a, b, c = self.PLAYERS
+        matches = linking.find_matches_for_player(a)
+        self.assertEqual({match.steamid for match in matches}, {b, c})
+        self.assertIsNotNone(linking.is_same_person(a, b))
+        self.assertEqual(linking.cluster_demo(self.demo_id), [[a, b, c]])
+
+    def test_opted_out_player_is_refused_and_absent_from_results(self):
+        a, b, c = self.PLAYERS
+        store.opt_out(c)
+
+        for query in (
+            lambda: linking.find_matches_for_player(c),
+            lambda: linking.is_same_person(a, c),
+            lambda: linking.is_same_person(c, a),
         ):
-            importlib.reload(linking.config)
-            results = linking.find_matches(vector)
-
-        self.assertEqual([r.steamid for r in results], ["consented"])
+            with self.assertRaisesRegex(store.OptedOutError, c):
+                query()
+        matches = linking.find_matches_for_player(a)
+        self.assertEqual([match.steamid for match in matches], [b])
+        self.assertEqual(linking.cluster_demo(self.demo_id), [[a, b]])
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
-import { Pill, Tag } from "@/components/common/Pill";
+import { Pill } from "@/components/common/Pill";
 import { fmtDur, fmtNum } from "@/lib/format";
 import { queryKeys } from "@/api/keys";
 import { usePlayers } from "@/hooks/usePlayers";
@@ -55,25 +55,24 @@ export function PlayersCard({ voiceAvailable }: { voiceAvailable: boolean }) {
               <th>Steam ID</th>
               <th>Samples</th>
               <th>Voice time</th>
-              <th>Consent</th>
             </tr>
           </thead>
           <tbody>
             {playersQuery.isLoading ? (
               <tr>
-                <td colSpan={5}>
+                <td colSpan={4}>
                   <div className="skeleton" style={{ height: 18 }} />
                 </td>
               </tr>
             ) : playersQuery.isError ? (
               <tr>
-                <td colSpan={5} className="empty">
+                <td colSpan={4} className="empty">
                   {(playersQuery.error as Error).message}
                 </td>
               </tr>
             ) : !rows.length ? (
               <tr>
-                <td colSpan={5} className="empty">
+                <td colSpan={4} className="empty">
                   {players.length
                     ? "No matching players."
                     : "No voices yet — add a match recording to begin."}
@@ -86,11 +85,6 @@ export function PlayersCard({ voiceAvailable }: { voiceAvailable: boolean }) {
                   <td className="mono sub">{p.steamid}</td>
                   <td className="num">{p.clip_count}</td>
                   <td className="num">{fmtDur(p.audio_sec)}</td>
-                  <td>
-                    <Tag tone={p.consent ? "consent-y" : "consent-n"}>
-                      {p.consent ? "yes" : "no"}
-                    </Tag>
-                  </td>
                 </tr>
               ))
             )}

@@ -14,6 +14,8 @@ import queue
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
@@ -28,9 +30,8 @@ log = logging.getLogger(__name__)
 _state = {"loaded": False, "error": None, "ns": None}
 
 
-# Ingest is intentionally serialized: the speech model is CPU/RAM-heavy and
-# SQLite is shared by the web process. The queue keeps the HTTP request short
-# while later uploads wait their turn.
+# Ingest is intentionally serialized: the speech model is CPU/RAM-heavy. The
+# queue keeps the HTTP request short while later uploads wait their turn.
 _ingest_jobs: dict[str, dict] = {}
 _ingest_queue: queue.Queue[tuple[str, Path]] = queue.Queue()
 _ingest_lock = threading.Lock()
@@ -92,7 +93,7 @@ def _run_ingest_job(job_id: str, demo_path: Path) -> None:
         ns = _load()
         demo_id, _result, stats = ns["ingest_demo"](
             demo_path,
-            source="upload",
+            web_upload=True,
             progress_fn=lambda event: _set_job_progress(job_id, event),
         )
         with _ingest_lock:
@@ -131,14 +132,9 @@ def _run_ingest_job(job_id: str, demo_path: Path) -> None:
         if owns_upload:
             try:
                 if ns is not None and ns["config"].DELETE_FAILED_UPLOADS:
-                    ns["store"].delete_empty_demos_for_path(str(demo_path.resolve()))
-                    ns["cleanup_ingest_artifacts"](
-                        demo_path,
-                        delete_source=True,
-                        force=True,
-                    )
+                    demo_path.unlink(missing_ok=True)
             except Exception:  # noqa: BLE001
-                log.exception("failed to clean artifacts for ingest job %s", job_id)
+                log.exception("failed to delete the upload of ingest job %s", job_id)
 
 
 def _ingest_worker() -> None:
@@ -178,7 +174,7 @@ def _load():
     try:
         import config  # noqa: F401
         from core import linking, storage, store  # noqa: F401
-        from core.pipeline import cleanup_ingest_artifacts, ingest_demo  # noqa: F401
+        from core.pipeline import ingest_demo  # noqa: F401
     except Exception as e:  # noqa: BLE001
         _state["error"] = str(e)
         log.exception("failed to load voice module")
@@ -190,7 +186,6 @@ def _load():
         "store": store,
         "storage": storage,
         "ingest_demo": ingest_demo,
-        "cleanup_ingest_artifacts": cleanup_ingest_artifacts,
     }
     return _state["ns"]
 
@@ -233,12 +228,14 @@ def cleanup_orphaned_uploads() -> None:
     """Remove crash-left upload parts at process startup, before requests run."""
     try:
         import config
+        from core import storage
 
         config.ensure_dirs()
         for part in config.DEMOS_DIR.glob(".upload-*.part"):
             part.unlink(missing_ok=True)
         for part in config.DEMOS_DIR.glob(".*.decompressing"):
             part.unlink(missing_ok=True)
+        storage.remove_abandoned_workdirs(config.WAV_DIR)
     except Exception:  # noqa: BLE001
         log.exception("failed to clean orphaned upload parts")
 
@@ -340,14 +337,15 @@ async def ingest(request: Request, file: UploadFile = File(...)):
     with _ingest_lock:
         _prune_jobs_locked()
         if deduplicated:
+            # A finished job is not reused: a player may have opted out or back
+            # in since. Ingesting again skips the voices already stored.
             for existing_id, existing in _ingest_jobs.items():
                 if existing.get("demo_path") == str(dest) and existing["status"] in {
                     "queued",
                     "running",
-                    "completed",
                 }:
                     return JSONResponse(
-                        status_code=202 if existing["status"] != "completed" else 200,
+                        status_code=202,
                         content={
                             "job_id": existing_id,
                             "status": existing["status"],
@@ -412,12 +410,53 @@ def players():
             {
                 "steamid": p.steamid,
                 "nickname": p.nickname,
-                "consent": p.consent,
                 "clip_count": len(embs),
                 "audio_sec": sum(e.audio_sec for e in embs),
             }
         )
     return out
+
+
+# --- opt-out ----------------------------------------------------------------
+
+
+@contextmanager
+def _opted_out_as_403(ns: dict) -> Iterator[None]:
+    try:
+        yield
+    except ns["store"].OptedOutError as e:
+        raise HTTPException(
+            403, f"{e}: no voiceprint is stored and none can be compared"
+        ) from e
+
+
+@router.get("/opt-outs")
+def opt_outs():
+    ns = _load()
+    return [
+        {"steamid": steamid, "opted_out_at": since}
+        for steamid, since in ns["store"].opted_out_players()
+    ]
+
+
+@router.put("/opt-outs/{steamid}")
+def opt_out(steamid: str):
+    """Delete a player's voiceprints and data, and skip them in later ingests."""
+    ns = _load()
+    try:
+        deleted = ns["store"].opt_out(steamid)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"steamid": steamid, "deleted_voiceprints": deleted}
+
+
+@router.delete("/opt-outs/{steamid}")
+def opt_in(steamid: str):
+    """Remove a player from the exclusion list. Deleted data is not restored."""
+    ns = _load()
+    if not ns["store"].opt_in(steamid):
+        raise HTTPException(404, f"{steamid} is not on the exclusion list")
+    return {"steamid": steamid}
 
 
 # --- linking ----------------------------------------------------------------
@@ -426,9 +465,10 @@ def players():
 @router.post("/verify")
 def verify(req: VerifyReq):
     ns = _load()
-    res = ns["linking"].is_same_person(
-        req.steamid_a, req.steamid_b, threshold=req.threshold
-    )
+    with _opted_out_as_403(ns):
+        res = ns["linking"].is_same_person(
+            req.steamid_a, req.steamid_b, threshold=req.threshold
+        )
     if res is None:
         raise HTTPException(404, "one or both players have no embedding")
     pa = ns["store"].get_player(req.steamid_a)
@@ -446,17 +486,15 @@ def verify(req: VerifyReq):
 @router.post("/match")
 def match(req: MatchReq):
     ns = _load()
-    results = ns["linking"].find_matches_for_player(
-        req.steamid, k=req.k, threshold=req.threshold
-    )
+    with _opted_out_as_403(ns):
+        results = ns["linking"].compare_with_matches(
+            req.steamid, k=req.k, threshold=req.threshold
+        )
     threshold = (
         ns["config"].DEFAULT_THRESHOLD if req.threshold is None else req.threshold
     )
     matches = []
-    for result in results:
-        evidence = ns["linking"].is_same_person(
-            req.steamid, result.steamid, threshold=threshold
-        )
+    for result, evidence in results:
         matches.append(
             {
                 "steamid": result.steamid,
@@ -464,17 +502,12 @@ def match(req: MatchReq):
                 "score": result.score,
                 "clip_count": result.clip_count,
                 "audio_sec": result.audio_sec,
-                "consent": result.consent,
-                "verdict": evidence.verdict if evidence else "inconclusive",
-                "median_score": evidence.score if evidence else None,
-                "agreement": evidence.agreement if evidence else None,
-                "same_pair_fraction": (
-                    evidence.same_pair_fraction if evidence else None
-                ),
-                "evidence_quality": evidence.evidence_quality if evidence else "low",
-                "reasons": evidence.reasons
-                if evidence
-                else ["missing comparison evidence"],
+                "verdict": evidence.verdict,
+                "median_score": evidence.score,
+                "agreement": evidence.agreement,
+                "same_pair_fraction": evidence.same_pair_fraction,
+                "evidence_quality": evidence.evidence_quality,
+                "reasons": evidence.reasons,
             }
         )
     return {

@@ -271,21 +271,18 @@ export const demoPlayers: VoicePlayer[] = [
   {
     steamid: alpha,
     nickname: "demo_alpha",
-    consent: true,
     clip_count: 6,
     audio_sec: 95,
   },
   {
     steamid: bravo,
     nickname: "demo_bravo",
-    consent: true,
     clip_count: 4,
     audio_sec: 71,
   },
   {
     steamid: charlie,
     nickname: "demo_charlie",
-    consent: true,
     clip_count: 4,
     audio_sec: 64,
   },

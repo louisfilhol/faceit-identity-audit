@@ -26,7 +26,6 @@ class Demo:
 class Player:
     steamid: str
     nickname: str | None = None
-    consent: bool = False
     notes: str | None = None
 
 
@@ -55,7 +54,6 @@ class MatchResult:
     score: float  # cosine similarity in [-1, 1]
     clip_count: int
     audio_sec: float
-    consent: bool
 
 
 @dataclass

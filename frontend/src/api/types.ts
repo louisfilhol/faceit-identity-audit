@@ -198,8 +198,8 @@ export interface IngestJob {
   progress: IngestProgress;
 }
 
-/** Response of POST /api/voice/ingest — 202 for a fresh/queued job, 200 for a
- * deduplicated upload that already reached "completed". */
+/** Response of POST /api/voice/ingest. `deduplicated` means the server already
+ * had this file; the job is an existing one only if it was still queued/running. */
 export interface IngestAccepted {
   job_id: string;
   status: IngestJobStatus;
@@ -210,7 +210,6 @@ export interface IngestAccepted {
 export interface VoicePlayer {
   steamid: string;
   nickname: string | null;
-  consent: boolean;
   clip_count: number;
   audio_sec: number;
 }
@@ -253,7 +252,6 @@ export interface MatchRow {
   score: number;
   clip_count: number;
   audio_sec: number;
-  consent: boolean;
   verdict: VerifyVerdict;
   median_score: number | null;
   agreement: number | null;
