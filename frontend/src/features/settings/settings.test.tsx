@@ -103,7 +103,7 @@ describe("removing a player from voice analysis", () => {
     ).toBeVisible();
 
     expect(
-      screen.getByText(/Only their SteamID is kept, on purpose/),
+      screen.getByText(/Only their SteamID and the date are kept, on purpose/),
     ).toBeVisible();
 
     api.set("GET /api/voice/opt-outs", []);

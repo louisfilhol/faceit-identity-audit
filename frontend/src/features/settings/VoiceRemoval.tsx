@@ -40,8 +40,9 @@ export function VoiceRemoval() {
       ) : (
         <>
           <p>
-            Only their SteamID is kept, on purpose. The app needs it to go on
-            ignoring them, and keeps nothing else, not even their nickname.
+            Only their SteamID and the date are kept, on purpose. The app needs
+            the SteamID to go on ignoring them, but forgets everything else,
+            even their nickname.
           </p>
           <ul className="removed">
             {removed.data.map((player) => (
