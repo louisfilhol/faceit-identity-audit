@@ -13,13 +13,13 @@ import speakerA2 from "./clips/speaker-a-2.mp3";
 import speakerB from "./clips/speaker-b.mp3";
 import speakerC from "./clips/speaker-c.mp3";
 
-/** Limits of the application for one demo per player. Verdicts and positions
+/** Limits of the application from 30 seconds of speech. Verdicts and positions
  * of the whole demo follow from these four numbers, as they do on the server
  * (voice-identity-linker/core/decision_limits.py). */
 const LIMITS = {
   scaleStart: -0.1,
-  differentBelow: 0.25,
-  sameFrom: 0.4,
+  differentBelow: 0.35,
+  sameFrom: 0.59,
   scaleEnd: 0.9,
 };
 
@@ -43,7 +43,7 @@ export const playersWithClip = Object.keys(CLIPS).map(
 
 const INVENTED_SCORES: Record<string, number> = {
   "kestrel nightjar": 0.79,
-  "kestrel paperkite": 0.33,
+  "kestrel paperkite": 0.47,
   "fieldfare osprey": 0.18,
 };
 const INVENTED_SAME_PLAYER = 0.8;

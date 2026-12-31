@@ -25,6 +25,9 @@ const DIFFERENT = {
 export function verdictSentence(comparison: Comparison): string {
   const { a, verdict, confidence, warnings } = comparison;
   if (verdict === "unclear") {
+    if (warnings.includes("short_speech")) {
+      return "There isn’t enough speech to tell these two voices apart.";
+    }
     return "The two voices are too alike to say they are different people, and not alike enough to say they are the same one.";
   }
   if (warnings.includes("same_account")) {
