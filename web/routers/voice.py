@@ -487,18 +487,14 @@ def verify(req: VerifyReq):
 def match(req: MatchReq):
     ns = _load()
     with _opted_out_as_403(ns):
-        results = ns["linking"].find_matches_for_player(
+        results = ns["linking"].compare_with_matches(
             req.steamid, k=req.k, threshold=req.threshold
         )
     threshold = (
         ns["config"].DEFAULT_THRESHOLD if req.threshold is None else req.threshold
     )
     matches = []
-    for result in results:
-        with _opted_out_as_403(ns):
-            evidence = ns["linking"].is_same_person(
-                req.steamid, result.steamid, threshold=threshold
-            )
+    for result, evidence in results:
         matches.append(
             {
                 "steamid": result.steamid,
@@ -506,16 +502,12 @@ def match(req: MatchReq):
                 "score": result.score,
                 "clip_count": result.clip_count,
                 "audio_sec": result.audio_sec,
-                "verdict": evidence.verdict if evidence else "inconclusive",
-                "median_score": evidence.score if evidence else None,
-                "agreement": evidence.agreement if evidence else None,
-                "same_pair_fraction": (
-                    evidence.same_pair_fraction if evidence else None
-                ),
-                "evidence_quality": evidence.evidence_quality if evidence else "low",
-                "reasons": evidence.reasons
-                if evidence
-                else ["missing comparison evidence"],
+                "verdict": evidence.verdict,
+                "median_score": evidence.score,
+                "agreement": evidence.agreement,
+                "same_pair_fraction": evidence.same_pair_fraction,
+                "evidence_quality": evidence.evidence_quality,
+                "reasons": evidence.reasons,
             }
         )
     return {

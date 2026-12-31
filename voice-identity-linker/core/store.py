@@ -111,6 +111,7 @@ class OptedOutError(Exception):
     """The operation involves a player who asked not to be processed."""
 
     def __init__(self, steamid: str) -> None:
+        self.steamid = steamid
         super().__init__(f"{steamid} has opted out of voice analysis")
 
 
@@ -159,38 +160,45 @@ def _transaction() -> Iterator[sqlite3.Connection]:
 
 
 def add_demo(source: str, path: str, fingerprint: str | None = None) -> int:
+    """Return the id of this demo, registering it if it is new."""
     with _transaction() as c:
-        if fingerprint:
-            existing = c.execute(
-                "SELECT id, path FROM demos WHERE fingerprint = ? ORDER BY id LIMIT 1",
-                (fingerprint,),
-            ).fetchone()
-            if existing:
-                # Retention may have removed an older generated/raw path. Point the
-                # canonical DB record at the live copy without creating duplicate
-                # evidence rows for the same raw demo fingerprint.
-                if not Path(existing["path"]).exists() and Path(path).exists():
-                    c.execute(
-                        "UPDATE demos SET source = ?, path = ? WHERE id = ?",
-                        (source, str(path), existing["id"]),
-                    )
-                return int(existing["id"])
+        return _find_or_add_demo(c, source, path, fingerprint)
+
+
+def _find_or_add_demo(
+    c: sqlite3.Connection, source: str, path: str, fingerprint: str | None
+) -> int:
+    if fingerprint:
         existing = c.execute(
-            "SELECT id, fingerprint FROM demos WHERE path = ? ORDER BY id LIMIT 1",
-            (str(path),),
+            "SELECT id, path FROM demos WHERE fingerprint = ? ORDER BY id LIMIT 1",
+            (fingerprint,),
         ).fetchone()
         if existing:
-            if fingerprint and not existing["fingerprint"]:
+            # Retention may have removed an older generated/raw path. Point the
+            # canonical DB record at the live copy without creating duplicate
+            # evidence rows for the same raw demo fingerprint.
+            if not Path(existing["path"]).exists() and Path(path).exists():
                 c.execute(
-                    "UPDATE demos SET fingerprint = ? WHERE id = ?",
-                    (fingerprint, existing["id"]),
+                    "UPDATE demos SET source = ?, path = ? WHERE id = ?",
+                    (source, str(path), existing["id"]),
                 )
             return int(existing["id"])
-        cur = c.execute(
-            "INSERT INTO demos (source, path, fingerprint) VALUES (?, ?, ?)",
-            (source, str(path), fingerprint),
-        )
-        return int(cur.lastrowid)
+    existing = c.execute(
+        "SELECT id, fingerprint FROM demos WHERE path = ? ORDER BY id LIMIT 1",
+        (str(path),),
+    ).fetchone()
+    if existing:
+        if fingerprint and not existing["fingerprint"]:
+            c.execute(
+                "UPDATE demos SET fingerprint = ? WHERE id = ?",
+                (fingerprint, existing["id"]),
+            )
+        return int(existing["id"])
+    cur = c.execute(
+        "INSERT INTO demos (source, path, fingerprint) VALUES (?, ?, ?)",
+        (source, str(path), fingerprint),
+    )
+    return int(cur.lastrowid)
 
 
 def get_demo(demo_id: int) -> Demo | None:
@@ -246,14 +254,23 @@ def upsert_player(
 ) -> None:
     """Create or update a player, keeping existing fields that are not given."""
     with _transaction() as c:
-        _refuse_opted_out(c, steamid)
-        c.execute(
-            "INSERT INTO players (steamid, nickname, notes) VALUES (?, ?, ?) "
-            "ON CONFLICT (steamid) DO UPDATE SET "
-            "nickname = COALESCE(excluded.nickname, nickname), "
-            "notes = COALESCE(excluded.notes, notes)",
-            (steamid, nickname, notes),
-        )
+        _upsert_player(c, steamid, nickname, notes)
+
+
+def _upsert_player(
+    c: sqlite3.Connection,
+    steamid: str,
+    nickname: str | None = None,
+    notes: str | None = None,
+) -> None:
+    _refuse_opted_out(c, steamid)
+    c.execute(
+        "INSERT INTO players (steamid, nickname, notes) VALUES (?, ?, ?) "
+        "ON CONFLICT (steamid) DO UPDATE SET "
+        "nickname = COALESCE(excluded.nickname, nickname), "
+        "notes = COALESCE(excluded.notes, notes)",
+        (steamid, nickname, notes),
+    )
 
 
 def get_player(steamid: str) -> Player | None:
@@ -380,10 +397,30 @@ def add_embedding(steamid: str, demo_id: int, vector: np.ndarray, **metadata) ->
         return _insert_embedding(c, steamid, demo_id, vector, **metadata)
 
 
-def add_clip(steamid: str, demo_id: int, embedded: EmbeddingOutput) -> None:
-    """Store every window of one embedded clip, or none of them."""
+def add_clip(
+    steamid: str,
+    embedded: EmbeddingOutput,
+    *,
+    source: str,
+    path: str,
+    fingerprint: str | None = None,
+    nickname: str | None = None,
+) -> tuple[int, bool]:
+    """Store every window of one embedded clip, or none of them.
+
+    Embedding is slow, so the demo or the player may have been deleted since the
+    ingest registered them: another ingest of the same demo failed, or the player
+    opted out and back in. Both are registered again in this transaction. Returns
+    the demo id, and False if this player's voice was already stored for it.
+    """
     with _transaction() as c:
-        _refuse_opted_out(c, steamid)
+        _upsert_player(c, steamid, nickname)
+        demo_id = _find_or_add_demo(c, source, path, fingerprint)
+        if c.execute(
+            "SELECT 1 FROM embeddings WHERE steamid = ? AND demo_id = ?",
+            (steamid, demo_id),
+        ).fetchone():
+            return demo_id, False
         for vector, chunk_sec in zip(
             embedded.chunk_vectors, embedded.chunk_seconds, strict=True
         ):
@@ -402,6 +439,7 @@ def add_clip(steamid: str, demo_id: int, embedded: EmbeddingOutput) -> None:
                 raw_audio_sec=raw_chunk_sec,
                 speech_ratio=embedded.speech_ratio,
             )
+        return demo_id, True
 
 
 def _row_to_emb(row: sqlite3.Row) -> Embedding:

@@ -66,15 +66,28 @@ class ConcurrentAccessTest(TempDataTestCase):
         )
 
 
+class FailedIngestCleanupTest(TempDataTestCase):
+    def test_a_demo_that_still_has_voiceprints_is_kept(self):
+        demo_id = store.add_demo("local", "match.dem")
+        store.upsert_player("player")
+        store.add_embedding("player", demo_id, np.ones(192))
+        store.add_demo("local", "empty.dem")
+
+        self.assertEqual(store.delete_empty_demos_for_path("match.dem"), 0)
+        self.assertEqual(store.delete_empty_demos_for_path("empty.dem"), 1)
+
+        self.assertIsNotNone(store.get_demo(demo_id))
+
+
 class ClipTransactionTest(TempDataTestCase):
     def test_a_clip_that_fails_half_way_stores_nothing(self):
-        demo_id = store.add_demo("local", "match.dem")
+        store.add_demo("local", "match.dem")
         store.upsert_player("player")
         good = embedding_output(windows=2)
         clip = replace(good, chunk_vectors=(good.vector, None))
 
         with self.assertRaises(AttributeError):
-            store.add_clip("player", demo_id, clip)
+            store.add_clip("player", clip, source="local", path="match.dem")
 
         self.assertEqual(store.embeddings_for("player"), [])
 
@@ -121,7 +134,7 @@ class OptOutTest(TempDataTestCase):
         with self.assertRaises(store.OptedOutError):
             store.upsert_player(PLAYER)
         with self.assertRaises(store.OptedOutError):
-            store.add_clip(PLAYER, self.demo_id, embedding_output())
+            store.add_clip(PLAYER, embedding_output(), source="local", path="match.dem")
 
     def test_unknown_player_can_opt_out_twice(self):
         self.assertEqual(store.opt_out(PLAYER), 0)

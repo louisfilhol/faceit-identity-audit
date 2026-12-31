@@ -228,6 +228,27 @@ def find_matches_for_player(
     return find_matches(v, k=k, threshold=threshold, exclude=steamid)
 
 
+def compare_with_matches(
+    steamid: str, k: int = 10, threshold: float | None = None
+) -> list[tuple[MatchResult, VerifyResult]]:
+    """Find the closest voices and the detailed evidence for each of them.
+
+    A candidate who opts out during the search is left out of the results.
+    """
+    compared = []
+    for match in find_matches_for_player(steamid, k=k, threshold=threshold):
+        try:
+            evidence = is_same_person(steamid, match.steamid, threshold=threshold)
+        except store.OptedOutError as e:
+            if e.steamid == steamid:
+                raise
+            continue
+        if evidence is not None:
+            compared.append((match, evidence))
+    store.require_not_opted_out(steamid)
+    return compared
+
+
 def cluster_demo(demo_id: int, threshold: float | None = None) -> list[list[str]]:
     """Greedy single-link clustering of a demo's speakers by embedding.
 

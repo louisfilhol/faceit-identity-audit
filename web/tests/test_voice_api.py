@@ -4,6 +4,7 @@
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -17,7 +18,7 @@ if str(VOICE_DIR) not in sys.path:
     sys.path.insert(0, str(VOICE_DIR))
 
 import config  # noqa: E402
-from core import pipeline  # noqa: E402
+from core import linking, pipeline, store  # noqa: E402
 from core.embedder import EmbeddingOutput  # noqa: E402
 from core.models import Clip, ExtractionResult  # noqa: E402
 
@@ -74,13 +75,19 @@ class VoiceApiTest(unittest.TestCase):
 
     def ingest(self) -> dict:
         """Upload the same demo and wait for its background job."""
+        return self.wait_for(self.upload())
+
+    def upload(self) -> dict:
         accepted = self.client.post(
             "/api/voice/ingest", files={"file": ("match.dem", b"demo")}
         )
         self.assertEqual(accepted.status_code, 202)
+        return accepted.json()
+
+    def wait_for(self, accepted: dict) -> dict:
         deadline = time.monotonic() + JOB_TIMEOUT_SEC
         while time.monotonic() < deadline:
-            job = self.client.get(accepted.json()["status_url"]).json()
+            job = self.client.get(accepted["status_url"]).json()
             if job["status"] in {"completed", "failed"}:
                 return job
             time.sleep(0.01)
@@ -143,6 +150,55 @@ class VoiceApiTest(unittest.TestCase):
         self.assertEqual(self.statuses(), {ALICE: "embedded", BOB: "skipped"})
         self.assertEqual(self.rows("embeddings", ALICE), 1)
         self.assertEqual(self.verify().status_code, 200)
+
+    def test_a_candidate_who_opts_out_during_a_search_is_left_out(self):
+        self.statuses()
+        find = linking.find_matches_for_player
+
+        def search_then_opt_out(*args, **kwargs):
+            results = find(*args, **kwargs)
+            store.opt_out(BOB)
+            return results
+
+        with patch.object(linking, "find_matches_for_player", search_then_opt_out):
+            response = self.match(ALICE)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["matches"], [])
+
+    def test_uploading_a_demo_that_is_being_ingested_joins_its_job(self):
+        started, finish = threading.Event(), threading.Event()
+        self.addCleanup(finish.set)
+
+        def slow(path):
+            started.set()
+            finish.wait(JOB_TIMEOUT_SEC)
+            return fake_embed(path)
+
+        with patch.object(pipeline.embedder, "embed_file_detailed", slow):
+            first = self.upload()
+            self.assertTrue(started.wait(JOB_TIMEOUT_SEC))
+            second = self.upload()
+            finish.set()
+            self.assertEqual(self.wait_for(first)["status"], "completed")
+
+        self.assertEqual(second["job_id"], first["job_id"])
+        self.assertTrue(second["deduplicated"])
+
+    def test_a_failed_job_keeps_a_file_it_did_not_upload(self):
+        self.statuses()
+        uploaded = list(config.DEMOS_DIR.iterdir())
+        store.opt_out(ALICE)
+        store.opt_in(ALICE)
+
+        def broken(path):
+            raise OSError("model not found")
+
+        with patch.object(pipeline.embedder, "embed_file_detailed", broken):
+            self.assertEqual(self.ingest()["status"], "failed")
+
+        self.assertEqual(len(uploaded), 1)
+        self.assertEqual(list(config.DEMOS_DIR.iterdir()), uploaded)
 
     def test_server_start_removes_the_audio_of_a_killed_ingest(self):
         abandoned = config.WAV_DIR / ".ingest-x" / "wav"

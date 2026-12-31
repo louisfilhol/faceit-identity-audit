@@ -128,7 +128,6 @@ def _keep_configured_artifacts(source: Path, working: Path, wav_dir: Path) -> No
 def ingest_demo(
     demo_path: str | Path,
     source: str = "local",
-    skip_existing: bool = True,
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
 ) -> tuple[int, ExtractionResult, list[dict]]:
@@ -143,7 +142,6 @@ def ingest_demo(
                 stored_path=source_path,
                 wav_dir=wav_dir,
                 source=source,
-                skip_existing=skip_existing,
                 only_steamids=only_steamids,
                 progress_fn=progress_fn,
             )
@@ -190,7 +188,6 @@ def _ingest_demo(
     stored_path: str | Path,
     wav_dir: Path,
     source: str = "local",
-    skip_existing: bool = True,
     only_steamids: set[str] | None = None,
     progress_fn: Callable[[dict], None] | None = None,
 ) -> tuple[int, ExtractionResult, list[dict]]:
@@ -204,11 +201,12 @@ def _ingest_demo(
     embedded or stored.
     """
     demo_path = Path(demo_path).resolve()
-    demo_id = store.add_demo(
-        source,
-        str(Path(stored_path).resolve()),
-        fingerprint=demo_fingerprint(demo_path),
-    )
+    demo = {
+        "source": source,
+        "path": str(Path(stored_path).resolve()),
+        "fingerprint": demo_fingerprint(demo_path),
+    }
+    demo_id = store.add_demo(**demo)
 
     def report(
         phase: str,
@@ -322,20 +320,10 @@ def _ingest_demo(
             finish(opted_out_stat)
             continue
         # Skip embedding if this player already has a voiceprint from this demo.
-        if skip_existing:
-            existing = [
-                e for e in store.embeddings_for(clip.steamid) if e.demo_id == demo_id
-            ]
-            if existing:
-                finish(
-                    {
-                        "steamid": clip.steamid,
-                        "nickname": clip.nickname,
-                        "status": "skipped",
-                        "audio_sec": clip.duration_sec,
-                    }
-                )
-                continue
+        already_stored_stat = {**opted_out_stat, "status": "skipped"}
+        if any(e.demo_id == demo_id for e in store.embeddings_for(clip.steamid)):
+            finish(already_stored_stat)
+            continue
 
         ok, reason = embedder_ok(clip.duration_sec)
         if not ok:
@@ -358,7 +346,12 @@ def _ingest_demo(
 
         try:
             embedded = embedder.embed_file_detailed(clip.path)
-            store.add_clip(clip.steamid, demo_id, embedded)
+            demo_id, stored = store.add_clip(
+                clip.steamid, embedded, nickname=clip.nickname, **demo
+            )
+            if not stored:  # by another ingest of this demo, in the meantime
+                finish(already_stored_stat)
+                continue
             log.info(
                 "embedded %s (%.1fs speech, %.0f%% retained by %s)",
                 clip.nickname or clip.steamid,

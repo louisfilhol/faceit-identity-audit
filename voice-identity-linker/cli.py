@@ -167,7 +167,9 @@ def scan(
         clip = next((c for c in result.clips if c.steamid == steamid), None)
         if clip is None:
             err.print(f"[red]{steamid} not found in this demo.[/] Players present:")
-            for c in sorted(result.clips, key=lambda c: c.duration_sec, reverse=True):
+            opted_out = {sid for sid, _ in store.opted_out_players()}
+            present = [c for c in result.clips if c.steamid not in opted_out]
+            for c in sorted(present, key=lambda c: c.duration_sec, reverse=True):
                 err.print(
                     f"  {c.nickname or '-'}  {c.steamid}  ({c.duration_sec:.1f}s)"
                 )
@@ -187,23 +189,23 @@ def scan(
 
     # --- compare + optionally persist ----------------------------------------
     score = embedder.cosine(vec, ref_vec)
-    if persist:
-        demo_id = store.add_demo(
-            "local", str(demo.resolve()), fingerprint=demo_fingerprint(demo)
-        )
-        store.upsert_player(steamid=steamid, nickname=clip.nickname)
-        already_stored = any(
-            item.demo_id == demo_id for item in store.embeddings_for(steamid)
-        )
-        if not already_stored:
-            store.add_clip(steamid, demo_id, embedded)
+    distribution = None
+    with _explain_opt_out():  # someone may have opted out while embedding
+        store.require_not_opted_out(ref, steamid)
+        if persist:
+            store.add_clip(
+                steamid,
+                embedded,
+                source="local",
+                path=str(demo.resolve()),
+                fingerprint=demo_fingerprint(demo),
+                nickname=clip.nickname,
+            )
+            distribution = linking.is_same_person(ref, steamid, threshold=threshold)
 
     ref_name = ref_player.nickname if ref_player else ref
     console.print()
     console.print(f"  {ref_name} ({ref})  vs  {clip.nickname or steamid} ({steamid})")
-    distribution = (
-        linking.is_same_person(ref, steamid, threshold=threshold) if persist else None
-    )
     if distribution is not None:
         color = (
             "green"
@@ -281,7 +283,7 @@ def match(
 ):
     """Find all accounts whose voice matches this player."""
     with _explain_opt_out():
-        results = linking.find_matches_for_player(steamid, k=k, threshold=threshold)
+        results = linking.compare_with_matches(steamid, k=k, threshold=threshold)
     if not results:
         err.print(f"[red]no embedding for {steamid} (or no other players).")
         raise typer.Exit(1)
@@ -291,10 +293,8 @@ def match(
     table.add_column("steamid")
     table.add_column("score", justify="right")
     table.add_column("verdict")
-    for i, r in enumerate(results, 1):
-        evidence = linking.is_same_person(steamid, r.steamid, threshold=threshold)
-        verdict = evidence.verdict if evidence else "inconclusive"
-        shown_score = evidence.score if evidence else r.score
+    for i, (r, evidence) in enumerate(results, 1):
+        verdict = evidence.verdict
         color = (
             "green"
             if verdict == "same"
@@ -306,7 +306,7 @@ def match(
             str(i),
             str(r.nickname or "-"),
             r.steamid,
-            f"[{color}]{shown_score:.4f}[/]",
+            f"[{color}]{evidence.score:.4f}[/]",
             verdict.upper(),
         )
     console.print(table)

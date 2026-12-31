@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
+import shutil
 import unittest
 from unittest.mock import patch
 
@@ -62,6 +63,48 @@ class IngestOutcomeTest(PipelineTestCase):
         self.assertEqual(self.ingest(), {"player": "skipped"})
 
 
+class ConcurrentIngestTest(PipelineTestCase):
+    """A second ingest of the same demo runs while the first one is embedding."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.demo = self.root / "match.dem"
+        self.demo.write_bytes(b"demo")
+
+    def _ingest_during(self, other_ingest) -> list[dict]:
+        def embed(path):
+            self.embed = lambda path: embedding_output()
+            other_ingest()
+            return embedding_output()
+
+        self.embed = embed
+        return pipeline.ingest_demo(self.demo)
+
+    def test_the_failure_of_one_does_not_detach_the_voices_of_the_other(self):
+        def failing_ingest():
+            def fail(path):
+                raise OSError("model not found")
+
+            self.embed = fail
+            with self.assertRaises(pipeline.EmbeddingFailedError):
+                pipeline.ingest_demo(self.demo)
+
+        demo_id, _, stats = self._ingest_during(failing_ingest)
+
+        self.assertEqual([stat["status"] for stat in stats], ["embedded"])
+        self.assertEqual(store.get_demo(demo_id).path, str(self.demo))
+        self.assertEqual([e.demo_id for e in store.embeddings_for("player")], [demo_id])
+        again_id, _, stats = pipeline.ingest_demo(self.demo)
+        self.assertEqual([stat["status"] for stat in stats], ["skipped"])
+        self.assertEqual(again_id, demo_id)
+
+    def test_voices_are_stored_once(self):
+        _, _, stats = self._ingest_during(lambda: pipeline.ingest_demo(self.demo))
+
+        self.assertEqual([stat["status"] for stat in stats], ["skipped"])
+        self.assertEqual(len(store.embeddings_for("player")), 1)
+
+
 PLAYER = "76561198000000001"
 OTHER = "76561198000000002"
 
@@ -105,6 +148,34 @@ class OptOutIngestTest(PipelineTestCase):
         )
         self.assertIsNone(store.get_player(PLAYER))
         self.assertEqual(store.embeddings_for(PLAYER), [])
+
+    def test_opting_out_and_back_in_while_being_embedded_keeps_the_player(self):
+        def embed(path):
+            if PLAYER in path:
+                store.opt_out(PLAYER)
+                store.opt_in(PLAYER)
+            return embedding_output()
+
+        self.embed = embed
+
+        self.assertEqual(self.ingest(), {PLAYER: "embedded", OTHER: "embedded"})
+        self.assertEqual(store.get_player(PLAYER).nickname, f"nick {PLAYER}")
+
+    def test_opting_out_just_before_wavs_are_kept_deletes_them(self):
+        move = shutil.move
+
+        def opt_out_then_move(source, destination):
+            store.opt_out(PLAYER)
+            return move(source, destination)
+
+        with (
+            patch.object(config, "DELETE_WAV_AFTER_EMBEDDING", False),
+            patch.object(pipeline.shutil, "move", opt_out_then_move),
+        ):
+            self.ingest()
+
+        kept = [path.name for path in config.WAV_DIR.rglob("*.wav")]
+        self.assertEqual(kept, [f"match_nick_{OTHER}.wav"])
 
     def test_kept_wavs_never_include_opted_out_players(self):
         def kept() -> list[str]:
