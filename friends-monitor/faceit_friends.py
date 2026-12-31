@@ -31,6 +31,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import logging
 import re
@@ -82,7 +83,8 @@ _log_fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
 _sh = logging.StreamHandler(sys.stdout)
 _sh.setFormatter(_log_fmt)
 log.addHandler(_sh)
-_fh = logging.FileHandler(LOG_PATH, encoding="utf-8")
+# delay: importing this module must not create the file, only logging does.
+_fh = logging.FileHandler(LOG_PATH, encoding="utf-8", delay=True)
 _fh.setFormatter(_log_fmt)
 log.addHandler(_fh)
 
@@ -93,7 +95,7 @@ log.addHandler(_fh)
 
 
 class ApiError(Exception):
-    """Raised for non-2xx FACEIT responses."""
+    """Raised when FACEIT answers with an error or an unusable response."""
 
     def __init__(self, status: int, body: str):
         super().__init__(f"HTTP {status}: {body[:200]}")
@@ -111,7 +113,12 @@ def _http_get_json(url: str) -> dict:
         try:
             with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as resp:
                 raw = resp.read().decode("utf-8", "replace")
-                return json.loads(raw)
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ApiError(502, "response is not a JSON object")
+            return data
+        except json.JSONDecodeError:
+            raise ApiError(502, "response is not valid JSON") from None
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")
             err = ApiError(e.code, body)
@@ -123,7 +130,12 @@ def _http_get_json(url: str) -> dict:
                 "Transient HTTP %s on %s (attempt %d)", e.code, url, attempt + 1
             )
             continue
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,  # includes a response cut short
+            TimeoutError,
+            ConnectionError,
+        ) as e:
             last_err = ApiError(0, str(e))
             log.warning("Network error on %s: %s (attempt %d)", url, e, attempt + 1)
             continue
@@ -131,7 +143,11 @@ def _http_get_json(url: str) -> dict:
 
 
 def fetch_all_friends(user_id: str) -> list[dict]:
-    """Follow cursor pagination, return the full friend list for one account."""
+    """Follow cursor pagination, return the full friend list for one account.
+
+    A partial list would make the missing friends look removed, so anything
+    that does not prove the list is complete raises ApiError.
+    """
     friends: list[dict] = []
     cursor = None
     for _ in range(MAX_PAGES):
@@ -140,13 +156,22 @@ def fetch_all_friends(user_id: str) -> list[dict]:
             params["cursor"] = cursor
         url = f"{API_BASE}/{urllib.parse.quote(user_id)}/friends?{urllib.parse.urlencode(params)}"
         data = _http_get_json(url)
-        payload = data.get("payload") or {}
-        friends.extend(payload.get("friends") or [])
+        payload = data.get("payload")
+        # An account without friends has an empty list, not a missing one.
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("friends"), list
+        ):
+            raise ApiError(502, "incomplete response: no friends list")
+        friends.extend(payload["friends"])
         if not payload.get("has_more"):
             break
         cursor = payload.get("next_cursor")
         if not cursor:
-            break
+            raise ApiError(502, "incomplete response: more pages but no cursor")
+    else:
+        raise ApiError(
+            502, f"friend list has more than {MAX_PAGES} pages, refusing a partial list"
+        )
     # de-dup by id (defensive)
     seen = set()
     unique = []

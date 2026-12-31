@@ -14,6 +14,9 @@ public per profile — we just hit it and diff against the last snapshot.
 - **Endpoint:** `GET https://www.faceit.com/api/friends/v1/users/{USER_ID}/friends?limit=100`
   - Cursor-paginated (`?cursor=<next_cursor>` while `has_more` is true).
   - `limit` max is 100.
+  - An incomplete answer (no friends list, a missing cursor, or more than 50
+    pages) counts as a failed check. The stored snapshot stays as it is, so
+    friends missing from a partial list are never reported as removed.
   - No auth. Cloudflare blocks the default Python User-Agent, so the script
     sends browser-like headers.
 - **Nickname → GUID:** `GET https://www.faceit.com/api/users/v1/nicknames/{nickname}`
