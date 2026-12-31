@@ -276,6 +276,10 @@
 }
 
 @media (max-width: 640px) {
+  .found-player .text-button {
+    margin-left: 0;
+  }
+
   .cases a {
     grid-template-columns: auto minmax(0, 1fr);
     padding: 16px 4px;
