@@ -38,11 +38,17 @@ export function VoiceRemoval() {
       ) : removed.data.length === 0 ? (
         <p>Nobody has been removed.</p>
       ) : (
-        <ul className="removed">
-          {removed.data.map((player) => (
-            <RemovedRow key={player.steamid} {...player} />
-          ))}
-        </ul>
+        <>
+          <p>
+            Only their SteamID is kept, on purpose. The app needs it to go on
+            ignoring them, and keeps nothing else, not even their nickname.
+          </p>
+          <ul className="removed">
+            {removed.data.map((player) => (
+              <RemovedRow key={player.steamid} {...player} />
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );

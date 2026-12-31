@@ -102,6 +102,10 @@ describe("removing a player from voice analysis", () => {
       await screen.findByText("Removed on 20 December 2026"),
     ).toBeVisible();
 
+    expect(
+      screen.getByText(/Only their SteamID is kept, on purpose/),
+    ).toBeVisible();
+
     api.set("GET /api/voice/opt-outs", []);
     await click(`Allow again ${steamid(1)}`);
     expect(await screen.findByText("Nobody has been removed.")).toBeVisible();

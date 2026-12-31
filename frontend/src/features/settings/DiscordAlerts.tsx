@@ -14,8 +14,8 @@ export function DiscordAlerts() {
     <section>
       <h2>Discord alerts</h2>
       <p>
-        Get a Discord message when a case has a new suspect, or when one becomes
-        more likely.
+        Get a Discord message when a case has a new account to check, or when
+        one becomes more likely.
       </p>
       {config.isError ? (
         <LoadError
