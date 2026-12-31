@@ -75,4 +75,5 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - run: pytest -m "not slow"
+      # Line coverage of the three suites; tests and eval/ are not counted.
+      - run: pytest -m "not slow" --cov --cov-fail-under=58
