@@ -1,8 +1,7 @@
 # Security Policy
 
-This project processes player relationship data, game demos, browser sessions,
-and biometric voice embeddings. Please handle reports and reproductions with
-particular care.
+This project processes player relationship data, game demos, and biometric voice
+embeddings. Please handle reports and reproductions with particular care.
 
 ## Reporting a vulnerability privately
 

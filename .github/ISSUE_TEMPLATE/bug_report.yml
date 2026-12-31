@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Do not include demos, voiceprints, browser profiles, tokens, webhooks, or real player data. Report vulnerabilities privately as described in SECURITY.md.
+        Do not include demos, voiceprints, tokens, webhooks, or real player data. Report vulnerabilities privately as described in SECURITY.md.
   - type: textarea
     id: summary
     attributes:

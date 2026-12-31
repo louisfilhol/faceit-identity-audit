@@ -241,52 +241,6 @@ export const demoPlayers = [
   },
 ];
 
-export const demoFaceitStatus = {
-  accounts: demoConfig.accounts,
-  cdp_configured: false,
-  headless_default: false,
-  profile_exists: true,
-  demos_dir: "voice-identity-linker/data/demos",
-  playwright_installed: true,
-  job: {
-    running: false,
-    started: null,
-    finished: null,
-    log: [],
-    result: {
-      matches: [
-        {
-          match_id: "1-demoabcd1234",
-          date: daysAgo(1).slice(0, 10),
-          account: "Account A (demo)",
-          status: "ingested",
-          demo_id: 1,
-          voice_matches: [
-            {
-              steamid: "76561197960000001",
-              nickname: "demo_speaker_one",
-              matches: [
-                {
-                  steamid: "76561197960000002",
-                  nickname: "demo_speaker_two",
-                  score: 0.71,
-                  verdict: "inconclusive",
-                  reasons: ["insufficient demo pairs"],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-      downloaded: 1,
-      failed: 0,
-    },
-    error: null,
-  },
-};
-
-export const demoSyncStatus = demoFaceitStatus.job;
-
 export const demoVerify = {
   a: { steamid: "76561197960000001", nickname: "demo_speaker_one" },
   b: { steamid: "76561197960000002", nickname: "demo_speaker_two" },

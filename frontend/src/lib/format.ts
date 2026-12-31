@@ -52,15 +52,3 @@ export function fmtClock(ts: number): string {
     minute: "2-digit",
   })}`;
 }
-
-/** Shorten a FACEIT match id for compact table cells ("1-abcd1234…" → "abcd1234"). */
-export function shortMatchId(id: string | null | undefined): string {
-  return String(id || "")
-    .replace(/^1-/, "")
-    .slice(0, 8);
-}
-
-/** Last 5 characters of a SteamID (compact display inside tags). */
-export function shortId(sid: string | null | undefined): string {
-  return String(sid || "").slice(-5);
-}

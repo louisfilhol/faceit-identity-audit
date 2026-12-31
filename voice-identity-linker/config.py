@@ -114,20 +114,6 @@ VAD_SPEECH_PAD_MS = _env_int("VAD_SPEECH_PAD_MS", 30)
 # Default reference voiceprint for `scan` (the known reference player).
 REF_STEAMID = os.environ.get("REF_STEAMID", "")
 
-# --- Privacy / consent ------------------------------------------------------
-INVESTIGATIVE_MODE = _env_bool("INVESTIGATIVE_MODE", False)
-
-# --- FACEIT demo sync ---------------------------------------------------------
-# Game id for the unofficial match endpoints ("cs2", not "csgo").
-FACEIT_SYNC_GAME = _env("FACEIT_SYNC_GAME", "cs2")
-# Signing runs in a real browser (Cloudflare Turnstile). Headful is more
-# reliable; headless works without a display but Turnstile may reject it.
-FACEIT_SYNC_HEADLESS = _env_bool("FACEIT_SYNC_HEADLESS", False)
-# Optional: attach to an already-running Chrome started with
-# --remote-debugging-port=9222 instead of a bundled browser.
-FACEIT_CDP_ENDPOINT = _env("FACEIT_CDP_ENDPOINT", "").strip()
-BROWSER_PROFILE_DIR = DATA_DIR / "faceit-browser"
-
 
 def ensure_dirs() -> None:
     """Create the runtime data directories if they don't exist."""

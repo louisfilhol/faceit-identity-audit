@@ -1508,19 +1508,6 @@ button.overlap-item:hover {
   border-radius: 50%;
 }
 
-.sync-log {
-  max-height: 180px;
-  margin: 12px 0 0;
-  padding: 10px 12px;
-  overflow: auto;
-  border: 1px solid var(--border-soft);
-  border-radius: 9px;
-  background: #f7f7f5;
-  color: var(--muted);
-  font: 10.5px/1.6 var(--mono);
-  white-space: pre-wrap;
-}
-
 /* Toasts and loading */
 .toasts {
   position: fixed;
@@ -1686,13 +1673,8 @@ button.overlap-item:hover {
   border-top: 1px solid var(--border-soft);
 }
 
-.voice-library-content .grid-2,
-.voice-library-content > .card {
+.voice-library-content .grid-2 {
   margin-bottom: 0;
-}
-
-.voice-library-content > .card {
-  margin-top: 16px;
 }
 
 .search-options > .field {
