@@ -17,6 +17,7 @@ routing means only `/` needs to serve the app; asset files live under
 
 from __future__ import annotations
 
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -43,6 +44,11 @@ for _d in (VOICE_DIR, FRIENDS_DIR):
 
 from web import __version__  # noqa: E402
 from web.routers import friends, voice  # noqa: E402
+from web.security import (  # noqa: E402
+    EXTRA_HOSTS_VARIABLE,
+    LocalRequestsOnlyMiddleware,
+    parse_extra_hosts,
+)
 
 
 @asynccontextmanager
@@ -59,6 +65,10 @@ app = FastAPI(
     title="FACEIT Multi-Account Detection",
     version=__version__,
     lifespan=lifespan,
+)
+app.add_middleware(
+    LocalRequestsOnlyMiddleware,
+    extra_hosts=parse_extra_hosts(os.getenv(EXTRA_HOSTS_VARIABLE, "")),
 )
 
 # React production build. The /assets mount is only registered when the build

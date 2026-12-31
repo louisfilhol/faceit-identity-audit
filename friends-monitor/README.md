@@ -14,6 +14,9 @@ public per profile — we just hit it and diff against the last snapshot.
 - **Endpoint:** `GET https://www.faceit.com/api/friends/v1/users/{USER_ID}/friends?limit=100`
   - Cursor-paginated (`?cursor=<next_cursor>` while `has_more` is true).
   - `limit` max is 100.
+  - An incomplete answer (no friends list, a missing cursor, or more than 50
+    pages) counts as a failed check. The stored snapshot stays as it is, so
+    friends missing from a partial list are never reported as removed.
   - No auth. Cloudflare blocks the default Python User-Agent, so the script
     sends browser-like headers.
 - **Nickname → GUID:** `GET https://www.faceit.com/api/users/v1/nicknames/{nickname}`
@@ -27,7 +30,10 @@ public per profile — we just hit it and diff against the last snapshot.
   log of every real add/remove detected after seeding.
   Existing databases are migrated automatically: seed additions are removed
   from event history and recoverable original `first_seen` values are restored.
-- **Alerts:** Discord webhook + `events.log`.
+  Each account is saved in its own short transaction, after the download.
+- **Alerts:** Discord webhook + `events.log`. Alerts go out after the change is
+  saved. If Discord cannot be reached, the failure is logged and the alert is
+  **not** sent again, but the change stays in the event history.
 
 ## Files
 
@@ -123,7 +129,7 @@ python faceit_friends.py --reseed    # wipe all snapshots, re-seed (no alerts)
 sqlite3 faceit.db "SELECT ts, kind, nickname FROM event WHERE account_lbl='primary_account' ORDER BY ts DESC LIMIT 20"
 
 # Everyone currently friends with an account
-sqlite3 faceit.db "SELECT nickname FROM snapshot WHERE account_id='4fc8e5bb-968c-4264-b00b-c1476e36ae29' ORDER BY nickname"
+sqlite3 faceit.db "SELECT nickname FROM snapshot WHERE account_id='00000000-0000-4000-8000-000000000000' ORDER BY nickname"
 ```
 
 ## Troubleshooting

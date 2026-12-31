@@ -7,6 +7,10 @@ Polls each configured account's public friends list, diffs against the last
 snapshot stored in SQLite, and alerts on Discord (+ log file) when a friend is
 added or removed.
 
+Each account is checked in three steps: fetch the complete list, store it and
+its events in one short transaction, then alert. An alert that fails is logged
+and not sent again; the change itself is already in the event history.
+
 Run model: one-shot. Invoke it once per check; an OS scheduler (Windows Task
 Scheduler / cron) calls it on an interval. The script does not loop.
 
@@ -31,6 +35,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import logging
 import re
@@ -51,6 +56,7 @@ CONFIG_PATH = BASE_DIR / "config.json"
 CONFIG_EXAMPLE_PATH = BASE_DIR / "config.example.json"
 DB_PATH = BASE_DIR / "faceit.db"
 LOG_PATH = BASE_DIR / "events.log"
+WEBHOOK_PLACEHOLDER = "PASTE_YOUR_WEBHOOK_HERE"  # as in config.example.json
 
 API_BASE = "https://www.faceit.com/api/friends/v1/users"
 NICKNAME_API = "https://www.faceit.com/api/users/v1/nicknames"
@@ -82,7 +88,8 @@ _log_fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
 _sh = logging.StreamHandler(sys.stdout)
 _sh.setFormatter(_log_fmt)
 log.addHandler(_sh)
-_fh = logging.FileHandler(LOG_PATH, encoding="utf-8")
+# delay: importing this module must not create the file, only logging does.
+_fh = logging.FileHandler(LOG_PATH, encoding="utf-8", delay=True)
 _fh.setFormatter(_log_fmt)
 log.addHandler(_fh)
 
@@ -93,7 +100,7 @@ log.addHandler(_fh)
 
 
 class ApiError(Exception):
-    """Raised for non-2xx FACEIT responses."""
+    """Raised when FACEIT answers with an error or an unusable response."""
 
     def __init__(self, status: int, body: str):
         super().__init__(f"HTTP {status}: {body[:200]}")
@@ -111,7 +118,12 @@ def _http_get_json(url: str) -> dict:
         try:
             with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as resp:
                 raw = resp.read().decode("utf-8", "replace")
-                return json.loads(raw)
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ApiError(502, "response is not a JSON object")
+            return data
+        except json.JSONDecodeError:
+            raise ApiError(502, "response is not valid JSON") from None
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")
             err = ApiError(e.code, body)
@@ -123,7 +135,12 @@ def _http_get_json(url: str) -> dict:
                 "Transient HTTP %s on %s (attempt %d)", e.code, url, attempt + 1
             )
             continue
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,  # includes a response cut short
+            TimeoutError,
+            ConnectionError,
+        ) as e:
             last_err = ApiError(0, str(e))
             log.warning("Network error on %s: %s (attempt %d)", url, e, attempt + 1)
             continue
@@ -131,7 +148,11 @@ def _http_get_json(url: str) -> dict:
 
 
 def fetch_all_friends(user_id: str) -> list[dict]:
-    """Follow cursor pagination, return the full friend list for one account."""
+    """Follow cursor pagination, return the full friend list for one account.
+
+    A partial list would make the missing friends look removed, so anything
+    that does not prove the list is complete raises ApiError.
+    """
     friends: list[dict] = []
     cursor = None
     for _ in range(MAX_PAGES):
@@ -140,13 +161,22 @@ def fetch_all_friends(user_id: str) -> list[dict]:
             params["cursor"] = cursor
         url = f"{API_BASE}/{urllib.parse.quote(user_id)}/friends?{urllib.parse.urlencode(params)}"
         data = _http_get_json(url)
-        payload = data.get("payload") or {}
-        friends.extend(payload.get("friends") or [])
+        payload = data.get("payload")
+        # An account without friends has an empty list, not a missing one.
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("friends"), list
+        ):
+            raise ApiError(502, "incomplete response: no friends list")
+        friends.extend(payload["friends"])
         if not payload.get("has_more"):
             break
         cursor = payload.get("next_cursor")
         if not cursor:
-            break
+            raise ApiError(502, "incomplete response: more pages but no cursor")
+    else:
+        raise ApiError(
+            502, f"friend list has more than {MAX_PAGES} pages, refusing a partial list"
+        )
     # de-dup by id (defensive)
     seen = set()
     unique = []
@@ -254,7 +284,10 @@ def account_guid(account: dict) -> tuple[str | None, dict | None, str | None]:
 
 
 def send_discord(webhook_url: str, content: str, username: str | None = None) -> bool:
-    """POST to a Discord webhook (form-encoded; JSON content got 400 in tests)."""
+    """POST to a Discord webhook (form-encoded; JSON content got 400 in tests).
+
+    Returns False instead of raising when the message cannot be delivered.
+    """
     if not webhook_url:
         return False
     form = {"content": content[:1900]}  # Discord hard cap 2000
@@ -263,15 +296,20 @@ def send_discord(webhook_url: str, content: str, username: str | None = None) ->
     data = urllib.parse.urlencode(form).encode("utf-8")
     # Discord's API is behind Cloudflare, which blocks the default
     # "Python-urllib/x.y" User-Agent (Error 1010). Send a browser UA.
-    req = urllib.request.Request(
-        webhook_url,
-        data=data,
-        method="POST",
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "User-Agent": BROWSER_HEADERS["User-Agent"],
-        },
-    )
+    try:
+        req = urllib.request.Request(
+            webhook_url,
+            data=data,
+            method="POST",
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": BROWSER_HEADERS["User-Agent"],
+            },
+        )
+    except ValueError:
+        # The original message would write the webhook's secret to the log.
+        log.error("Discord webhook failed: discord_webhook is not a valid URL")
+        return False
     try:
         with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as resp:
             return 200 <= resp.status < 300
@@ -485,39 +523,55 @@ def process_account(
     *,
     alert_on_seed: bool,
 ) -> tuple[int, int]:
-    """Return (added_count, removed_count). Records + alerts as needed."""
+    """Return (added_count, removed_count). Records + alerts as needed.
+
+    Commits its own transaction, so `conn` must not have one open.
+    """
     guid = account["guid"]
     label = account.get("label") or guid
-    prev = get_snapshot(conn, guid)
-    seeded_at = get_seeded_at(conn, guid)
 
+    def alert(body: str) -> None:
+        if webhook and not send_discord(webhook, f"{ping} {body}" if ping else body):
+            log.warning("[%s] alert not delivered; it will not be sent again", label)
+
+    # 1. Network first, so that no database lock is held while waiting.
     try:
         current_list = fetch_all_friends(guid)
     except ApiError as e:
-        msg = f"⚠️ **{label}** fetch failed: {e}"
         log.error("[%s] fetch failed: %s", label, e)
-        send_discord(webhook, f"{ping} {msg}" if ping else msg)
+        alert(f"⚠️ **{label}** fetch failed: {e}")
         raise
 
     current: dict[str, dict] = {f["id"]: f for f in current_list}
 
-    # Seed state is explicit, so a successfully fetched empty friend list is
-    # still seeded and the next real addition will be detected correctly.
-    if seeded_at is None:
+    # 2. Compare and store in one transaction: all of it is saved, or nothing.
+    # IMMEDIATE takes the write lock before reading, so a check running in
+    # another process cannot change the snapshot in between.
+    conn.execute("BEGIN IMMEDIATE")
+    with conn:
+        prev = get_snapshot(conn, guid)
+        # Seed state is explicit, so a successfully fetched empty friend list is
+        # still seeded and the next real addition will be detected correctly.
+        is_seed = get_seeded_at(conn, guid) is None
         replace_snapshot(conn, guid, current_list)
-        mark_seeded(conn, guid)
+        if is_seed:
+            # Seed rows establish the baseline; they are not add/remove events.
+            mark_seeded(conn, guid)
+            added_ids, removed_ids = [], []
+        else:
+            added_ids = [fid for fid in current if fid not in prev]
+            removed_ids = [fid for fid in prev if fid not in current]
+        for kind, ids in (("added", added_ids), ("removed", removed_ids)):
+            for fid in ids:
+                record_event(conn, guid, label, kind, fid, _nick(current, prev, fid))
+
+    # 3. Announce only what is now safely stored.
+    if is_seed:
         log.info("[%s] seeded with %d friend(s)", label, len(current))
         if alert_on_seed and current:
             names = ", ".join(f"`{_nick(current, {}, fid)}`" for fid in current)
-            body = f"📌 **{label}** seeded with {len(current)} friend(s): {names}"
-            send_discord(webhook, f"{ping} {body}" if ping else body)
-        # Seed rows establish the baseline; they are not add/remove events.
+            alert(f"📌 **{label}** seeded with {len(current)} friend(s): {names}")
         return (0, 0)
-
-    added_ids = [fid for fid in current if fid not in prev]
-    removed_ids = [fid for fid in prev if fid not in current]
-
-    replace_snapshot(conn, guid, current_list)
 
     # Build a readable, clickable list: `nickname` per friend.
     def fmt_list(ids: list[str]) -> str:
@@ -525,18 +579,14 @@ def process_account(
 
     if added_ids:
         log.info("[%s] +%d friend(s): %s", label, len(added_ids), fmt_list(added_ids))
-        for fid in added_ids:
-            record_event(conn, guid, label, "added", fid, _nick(current, prev, fid))
-        body = f"🆕 **{label}** added {len(added_ids)} friend(s): {fmt_list(added_ids)}"
-        send_discord(webhook, f"{ping} {body}" if ping else body)
+        alert(f"🆕 **{label}** added {len(added_ids)} friend(s): {fmt_list(added_ids)}")
     if removed_ids:
         log.info(
             "[%s] -%d friend(s): %s", label, len(removed_ids), fmt_list(removed_ids)
         )
-        for fid in removed_ids:
-            record_event(conn, guid, label, "removed", fid, _nick(current, prev, fid))
-        body = f"➖ **{label}** removed {len(removed_ids)} friend(s): {fmt_list(removed_ids)}"
-        send_discord(webhook, f"{ping} {body}" if ping else body)
+        alert(
+            f"➖ **{label}** removed {len(removed_ids)} friend(s): {fmt_list(removed_ids)}"
+        )
 
     if not added_ids and not removed_ids:
         log.info("[%s] no change (%d friends)", label, len(current))
@@ -549,12 +599,22 @@ def process_account(
 # --------------------------------------------------------------------------- #
 
 
+class ConfigError(Exception):
+    """Raised when the configuration does not allow a check to run."""
+
+
+def configured_webhook(cfg: dict) -> str:
+    """Return the Discord webhook, or "" when unset or still the example's."""
+    webhook = (cfg.get("discord_webhook") or "").strip()
+    return "" if WEBHOOK_PLACEHOLDER in webhook else webhook
+
+
 def load_config() -> tuple[dict, Path]:
     path = CONFIG_PATH if CONFIG_PATH.exists() else CONFIG_EXAMPLE_PATH
     with path.open("r", encoding="utf-8") as f:
         cfg = json.load(f)
     if not cfg.get("accounts"):
-        raise SystemExit(f"{path.name} has no accounts")
+        raise ConfigError(f"{path.name} has no accounts")
     return cfg, path
 
 
@@ -607,8 +667,12 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    cfg, cfg_path = load_config()
-    webhook = cfg.get("discord_webhook", "")
+    try:
+        cfg, cfg_path = load_config()
+    except ConfigError as e:
+        log.error("%s", e)
+        return 1
+    webhook = configured_webhook(cfg)
     ping = cfg.get("discord_ping", "").strip()
     if not webhook:
         log.warning("No discord_webhook in config — alerts disabled.")
@@ -652,7 +716,6 @@ def main() -> int:
         total_added += a
         total_removed += r
 
-    conn.commit()
     conn.close()
     log.info(
         "Done. accounts=%d added=%d removed=%d failed=%d",

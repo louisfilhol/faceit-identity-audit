@@ -18,6 +18,29 @@ cookies, demos, voices, usernames, and database contents from logs and captures.
 You should receive an acknowledgement within 7 days and a status update within
 14 days. Please allow time for a fix and coordinated disclosure.
 
+## Local server protections
+
+The web server has no login. It is meant for one person on one machine, so
+`./run.sh` listens on `127.0.0.1` only. Two checks (`web/security.py`) also stop
+web pages open in the same browser from using it:
+
+- A request whose `Host` header is not `127.0.0.1`, `localhost`, or `[::1]` (any
+  port) gets a 400. This blocks DNS rebinding.
+- A request that can change state (anything but `GET`, `HEAD`, `OPTIONS`) gets a
+  403 when its `Origin` differs from `Host`, or, without `Origin`, when
+  `Sec-Fetch-Site` says it comes from another site. This blocks cross-site
+  request forgery. Tools such as `curl` send neither header and keep working.
+
+To reach the server through another name, list that name explicitly, without a
+port and separated by commas:
+
+```bash
+EXTRA_ALLOWED_HOSTS=mybox.lan ./run.sh --host 0.0.0.0
+```
+
+This gives everyone who can reach that address full access, including the
+Discord webhook and the voice data. Only do it on a network you trust.
+
 ## Supported versions
 
 Until tagged releases exist, only the latest revision of the default branch is

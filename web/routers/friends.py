@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter()
 
@@ -119,10 +119,25 @@ def get_config():
     return cfg
 
 
+class AccountReq(BaseModel):
+    model_config = ConfigDict(extra="allow")  # keep fields added by hand
+
+    guid: str | None = None
+    faceit: str | None = None
+    label: str | None = None
+
+
+class ConfigReq(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    accounts: list[AccountReq | None]
+    discord_webhook: str = ""
+    discord_ping: str = ""
+
+
 @router.put("/config")
-def update_config(cfg: dict):
-    if not isinstance(cfg, dict) or "accounts" not in cfg:
-        raise HTTPException(400, "config must contain an 'accounts' list")
+def update_config(req: ConfigReq):
+    cfg = req.model_dump(exclude_unset=True)
     cfg.setdefault("discord_webhook", "")
     cfg.setdefault("discord_ping", "")
     try:
@@ -137,7 +152,7 @@ def update_config(cfg: dict):
     # disk always holds runnable entries. Any row we cannot resolve fails the
     # whole save with a per-row message.
     accounts, errors = [], []
-    for i, raw in enumerate(cfg.get("accounts", [])):
+    for i, raw in enumerate(cfg["accounts"]):
         acc = dict(raw or {})
         if not any(acc.get(f) for f in ("guid", "faceit", "label")):
             continue  # empty row from the UI
@@ -228,7 +243,7 @@ def status():
         conn.close()
     return {
         "used_file": "config.json" if CONFIG_PATH.exists() else "config.example.json",
-        "has_webhook": bool(cfg.get("discord_webhook")),
+        "has_webhook": bool(fm.configured_webhook(cfg)),
         "accounts": len(cfg.get("accounts", [])),
         "db_exists": db_exists,
         "event_count": event_count,
@@ -240,11 +255,11 @@ def status():
 def _perform_check(force_alerts: bool = False) -> dict:
     """Run one full scan of every configured account."""
     cfg = _read_config()
-    webhook = cfg.get("discord_webhook", "")
+    # Without config.json, cfg is the example: its account is not the user's.
+    if not CONFIG_PATH.exists() or not cfg.get("accounts"):
+        raise fm.ConfigError("no accounts configured yet, add one and save first")
+    webhook = fm.configured_webhook(cfg)
     ping = cfg.get("discord_ping", "").strip()
-
-    if not cfg.get("accounts"):
-        return {"results": []}
 
     conn = fm.db_connect()
     results = []
@@ -266,7 +281,6 @@ def _perform_check(force_alerts: bool = False) -> dict:
                 )
             except Exception as e:  # noqa: BLE001
                 results.append({"label": label, "ok": False, "error": str(e)})
-        conn.commit()
     finally:
         conn.close()
     return {"results": results}
@@ -279,6 +293,8 @@ def run_check(force_alerts: bool = False):
         raise HTTPException(409, "a friends check is already running")
     try:
         return _perform_check(force_alerts)
+    except fm.ConfigError as e:
+        raise HTTPException(400, str(e))
     finally:
         _check_lock.release()
 
