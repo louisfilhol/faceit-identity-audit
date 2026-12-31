@@ -1,0 +1,101 @@
+{
+  "attribution": "Voice clips from LibriSpeech (V. Panayotov, G. Chen, D. Povey, S. Khudanpur, 2015), https://www.openslr.org/12, based on LibriVox recordings, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: shortened, background noise added, compressed to voice-chat quality, volume adjusted.",
+  "audio": "Not CS2 voice: read English audiobooks with pink noise (15 dB below the speech) and 24 kbit/s Opus.",
+  "scores": "Cosine similarity from the application's real pipeline on 30 s of speech from the same recordings, in the same quality. The clips are extracts of that audio.",
+  "selection": "Men of LibriSpeech test-clean. The same-speaker pair has the score closest to the median; the two other speakers are those whose scores stay closest to the median between different men.",
+  "typical": {
+    "same_speaker_median": 0.827,
+    "same_speaker_range": [
+      0.709,
+      0.895
+    ],
+    "same_speaker_pairs": 21,
+    "different_men_median": 0.144,
+    "different_men_max": 0.541,
+    "different_men_pairs": 645
+  },
+  "clips": [
+    {
+      "file": "speaker-a-1.mp3",
+      "librispeech_speaker": "5105",
+      "librispeech_chapter": "28241",
+      "subset": "test-clean",
+      "reader": "elongman",
+      "book": "Off on a Comet",
+      "sex": "M",
+      "clip_sec": 10.01,
+      "scored_speech_sec": 28.48
+    },
+    {
+      "file": "speaker-a-2.mp3",
+      "librispeech_speaker": "5105",
+      "librispeech_chapter": "28240",
+      "subset": "test-clean",
+      "reader": "elongman",
+      "book": "Off on a Comet",
+      "sex": "M",
+      "clip_sec": 8.47,
+      "scored_speech_sec": 29.65
+    },
+    {
+      "file": "speaker-b.mp3",
+      "librispeech_speaker": "5639",
+      "librispeech_chapter": "40744",
+      "subset": "test-clean",
+      "reader": "Ulf Bjorklund",
+      "book": "Exemplary Novels of Miguel de Cervantes Saavedra",
+      "sex": "M",
+      "clip_sec": 9.4,
+      "scored_speech_sec": 29.49
+    },
+    {
+      "file": "speaker-c.mp3",
+      "librispeech_speaker": "7127",
+      "librispeech_chapter": "75947",
+      "subset": "test-clean",
+      "reader": "Bill Kneeland",
+      "book": "Ten Years Later",
+      "sex": "M",
+      "clip_sec": 8.85,
+      "scored_speech_sec": 29.6
+    }
+  ],
+  "pairs": [
+    {
+      "a": "speaker-a-1.mp3",
+      "b": "speaker-a-2.mp3",
+      "same_speaker": true,
+      "score": 0.827
+    },
+    {
+      "a": "speaker-a-1.mp3",
+      "b": "speaker-b.mp3",
+      "same_speaker": false,
+      "score": 0.142
+    },
+    {
+      "a": "speaker-a-1.mp3",
+      "b": "speaker-c.mp3",
+      "same_speaker": false,
+      "score": 0.126
+    },
+    {
+      "a": "speaker-a-2.mp3",
+      "b": "speaker-b.mp3",
+      "same_speaker": false,
+      "score": 0.182
+    },
+    {
+      "a": "speaker-a-2.mp3",
+      "b": "speaker-c.mp3",
+      "same_speaker": false,
+      "score": 0.184
+    },
+    {
+      "a": "speaker-b.mp3",
+      "b": "speaker-c.mp3",
+      "same_speaker": false,
+      "score": 0.127
+    }
+  ]
+}
